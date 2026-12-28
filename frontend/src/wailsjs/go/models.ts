@@ -32,6 +32,7 @@ export namespace models {
 	    bytesWritten: number;
 	    crcVerified: boolean;
 	    errorMessage: string;
+	    warningMessage: string;
 	    startedAt: string;
 	    finishedAt: string;
 	    durationMs: number;
@@ -52,6 +53,7 @@ export namespace models {
 	        this.bytesWritten = source["bytesWritten"];
 	        this.crcVerified = source["crcVerified"];
 	        this.errorMessage = source["errorMessage"];
+	        this.warningMessage = source["warningMessage"];
 	        this.startedAt = source["startedAt"];
 	        this.finishedAt = source["finishedAt"];
 	        this.durationMs = source["durationMs"];
@@ -185,6 +187,7 @@ export namespace models {
 	export class NotificationSettings {
 	    enabled: boolean;
 	    notifyOnCancelled: boolean;
+	    notifyOnWarnings: boolean;
 	    smtpEnabled: boolean;
 	    smtpHost: string;
 	    smtpPort: number;
@@ -206,6 +209,7 @@ export namespace models {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.enabled = source["enabled"];
 	        this.notifyOnCancelled = source["notifyOnCancelled"];
+	        this.notifyOnWarnings = source["notifyOnWarnings"];
 	        this.smtpEnabled = source["smtpEnabled"];
 	        this.smtpHost = source["smtpHost"];
 	        this.smtpPort = source["smtpPort"];
@@ -282,6 +286,7 @@ export namespace models {
 	    cronExpr: string;
 	    runMissedOnStartup: boolean;
 	    retentionCount: number;
+	    sizeChangeWarnPercent: number;
 	    timeoutSeconds: number;
 	    createdAt: string;
 	    updatedAt: string;
@@ -319,6 +324,7 @@ export namespace models {
 	        this.cronExpr = source["cronExpr"];
 	        this.runMissedOnStartup = source["runMissedOnStartup"];
 	        this.retentionCount = source["retentionCount"];
+	        this.sizeChangeWarnPercent = source["sizeChangeWarnPercent"];
 	        this.timeoutSeconds = source["timeoutSeconds"];
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];

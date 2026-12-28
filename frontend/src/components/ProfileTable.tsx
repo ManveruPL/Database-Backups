@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   CheckCircle2,
   Clock,
   FolderOpen,
@@ -59,6 +60,17 @@ function StatusBadge({ item }: { item: models.ProfileDashboardItem }) {
     )
   }
   if (item.lastRun.status === 'success') {
+    if (item.lastRun.warningMessage) {
+      return (
+        <span
+          className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300 ring-1 ring-amber-500/30"
+          title={item.lastRun.warningMessage}
+        >
+          <AlertTriangle className="h-3 w-3" />
+          Warning
+        </span>
+      )
+    }
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-300 ring-1 ring-emerald-500/30">
         <CheckCircle2 className="h-3 w-3" />
@@ -95,7 +107,10 @@ export function ProfileTable({
   const runningCount = items.filter((i) => i.isRunning).length
   const healthyCount = items.filter((i) => i.lastRun?.status === 'success').length
   const failingCount = items.filter(
-    (i) => i.lastRun && i.lastRun.status !== 'success' && i.lastRun.status !== 'running',
+    (i) =>
+      i.lastRun &&
+      ((i.lastRun.status !== 'success' && i.lastRun.status !== 'running') ||
+        Boolean(i.lastRun.warningMessage)),
   ).length
 
   if (items.length === 0) {
@@ -186,9 +201,19 @@ export function ProfileTable({
                     ) : null}
                   </td>
                   <td className="px-4 py-3.5 font-mono text-xs text-slate-300">
-                    {item.lastRun && item.lastRun.bytesWritten > 0
-                      ? formatBytes(item.lastRun.bytesWritten)
-                      : '—'}
+                    {item.lastRun && item.lastRun.bytesWritten > 0 ? (
+                      <span
+                        className="inline-flex items-center gap-1"
+                        title={item.lastRun.warningMessage || undefined}
+                      >
+                        {formatBytes(item.lastRun.bytesWritten)}
+                        {item.lastRun.warningMessage ? (
+                          <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />
+                        ) : null}
+                      </span>
+                    ) : (
+                      '—'
+                    )}
                   </td>
                   <td className="px-4 py-3.5">
                     {p.enabled && item.nextRun ? (

@@ -10,7 +10,7 @@ type Tab = 'dashboard' | 'history' | 'settings'
 
 type Toast = {
   id: number
-  kind: 'success' | 'error'
+  kind: 'success' | 'warning' | 'error'
   message: string
 }
 
@@ -24,7 +24,7 @@ export default function App() {
   const [appVersion, setAppVersion] = useState('')
   const [toast, setToast] = useState<Toast | null>(null)
 
-  const notify = useCallback((kind: 'success' | 'error', message: string) => {
+  const notify = useCallback((kind: 'success' | 'warning' | 'error', message: string) => {
     setToast({ id: Date.now(), kind, message })
   }, [])
 
@@ -69,6 +69,8 @@ export default function App() {
       })
       if (ev.error) {
         notify('error', `Backup failed: ${ev.error}`)
+      } else if (ev.run?.warningMessage) {
+        notify('warning', `Backup completed with warning: ${ev.run.warningMessage}`)
       } else if (ev.run?.status === 'success') {
         notify('success', 'Backup completed and verified.')
       }
@@ -243,7 +245,9 @@ export default function App() {
             className={`mb-4 rounded-xl border px-4 py-2.5 text-sm ${
               toast.kind === 'success'
                 ? 'border-emerald-500/40 bg-emerald-950/40 text-emerald-200'
-                : 'border-rose-500/40 bg-rose-950/40 text-rose-200'
+                : toast.kind === 'warning'
+                  ? 'border-amber-500/40 bg-amber-950/40 text-amber-200'
+                  : 'border-rose-500/40 bg-rose-950/40 text-rose-200'
             }`}
           >
             {toast.message}

@@ -40,6 +40,7 @@ function buildDefaultProfile(): models.Profile {
     cronExpr: '0 3 * * *',
     runMissedOnStartup: true,
     retentionCount: 14,
+    sizeChangeWarnPercent: 20,
     timeoutSeconds: 1800,
     createdAt: '',
     updatedAt: '',

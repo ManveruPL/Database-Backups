@@ -65,7 +65,7 @@ export function ProfileFormDestSection({
           ) : null}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-4">
           <div>
             <label htmlFor="pf-gzip" className="mb-1 block text-xs font-medium text-slate-300">
               Gzip Level ({profile.gzipLevel})
@@ -82,14 +82,14 @@ export function ProfileFormDestSection({
               className="w-full accent-emerald-500"
             />
             <div className="flex justify-between text-[10px] text-slate-500">
-              <span>1 (Fastest)</span>
-              <span>3 (Default)</span>
-              <span>9 (Smallest)</span>
+              <span>1 (Fast)</span>
+              <span>3</span>
+              <span>9 (Small)</span>
             </div>
           </div>
           <div>
             <label htmlFor="pf-retention" className="mb-1 block text-xs font-medium text-slate-300">
-              Retention (0 = Keep All)
+              Retention (0 = All)
             </label>
             <input
               id="pf-retention"
@@ -104,6 +104,26 @@ export function ProfileFormDestSection({
               }
               className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-amber-500"
             />
+          </div>
+          <div>
+            <label htmlFor="pf-size-warn" className="mb-1 block text-xs font-medium text-slate-300">
+              Size Warning (%)
+            </label>
+            <input
+              id="pf-size-warn"
+              type="number"
+              min={0}
+              max={1000}
+              value={profile.sizeChangeWarnPercent}
+              onChange={(e) =>
+                onUpdate(
+                  'sizeChangeWarnPercent',
+                  parseIntSafe(e.target.value, profile.sizeChangeWarnPercent, 0, 1000),
+                )
+              }
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-amber-500"
+            />
+            <p className="mt-1 text-[10px] text-slate-500">0 = off; ±% vs recent</p>
           </div>
           <div>
             <label htmlFor="pf-timeout" className="mb-1 block text-xs font-medium text-slate-300">

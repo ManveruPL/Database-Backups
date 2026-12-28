@@ -11,6 +11,7 @@ function defaultNotificationSettings(): models.NotificationSettings {
   return models.NotificationSettings.createFrom({
     enabled: false,
     notifyOnCancelled: false,
+    notifyOnWarnings: true,
     smtpEnabled: false,
     smtpHost: '',
     smtpPort: 587,
@@ -155,6 +156,14 @@ export function NotificationsCard({ onNotify }: NotificationsCardProps) {
               onChange={(e) => update('notifyOnCancelled', e.target.checked)}
             />
             Also notify on cancelled
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={cfg.notifyOnWarnings}
+              onChange={(e) => update('notifyOnWarnings', e.target.checked)}
+            />
+            Also notify on warnings (size anomalies)
           </label>
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { CheckCircle2, ShieldCheck, Trash2, X, XCircle } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ShieldCheck, Trash2, X, XCircle } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   formatBytes,
@@ -158,6 +158,15 @@ export function RunHistoryModal({
                           CRC + Trailer
                         </span>
                       ) : null}
+                      {r.warningMessage ? (
+                        <span
+                          className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-300"
+                          title={r.warningMessage}
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          Warning
+                        </span>
+                      ) : null}
                       {r.prunedAt ? (
                         <span
                           className="inline-flex items-center gap-1 rounded bg-slate-700/70 px-1.5 py-0.5 text-[11px] text-slate-300"
@@ -172,16 +181,21 @@ export function RunHistoryModal({
                   <td className="max-w-xs px-4 py-3">
                     {r.errorMessage ? (
                       <p className="break-words text-rose-300">{r.errorMessage}</p>
-                    ) : r.filePath ? (
+                    ) : null}
+                    {r.warningMessage ? (
+                      <p className="break-words text-amber-300">{r.warningMessage}</p>
+                    ) : null}
+                    {!r.errorMessage && r.filePath ? (
                       <p
                         className="truncate font-mono text-[11px] text-slate-400"
                         title={r.filePath}
                       >
                         {r.filePath}
                       </p>
-                    ) : (
+                    ) : null}
+                    {!r.errorMessage && !r.warningMessage && !r.filePath ? (
                       <span className="text-slate-500">—</span>
-                    )}
+                    ) : null}
                   </td>
                 </tr>
               ))}

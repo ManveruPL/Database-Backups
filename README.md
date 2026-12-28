@@ -100,4 +100,4 @@ git push origin 0.1
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+GNU General Public License v3.0 (GPL-3.0) — see [LICENSE](LICENSE).

@@ -19,6 +19,7 @@ import (
 	"github.com/netivo/db-backup/internal/scheduler"
 	"github.com/netivo/db-backup/internal/storage"
 	"github.com/netivo/db-backup/internal/tray"
+	"github.com/netivo/db-backup/internal/version"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -438,6 +439,11 @@ func (a *App) ImportProfilesDialog(passphrase string, overwrite bool) (*models.I
 	}
 	_ = a.scheduler.Reload(a.opCtx())
 	return res, nil
+}
+
+// GetVersion returns build-time version and runtime metadata.
+func (a *App) GetVersion() version.Info {
+	return version.Get()
 }
 
 // Quit stops the tray and scheduler and exits the desktop application completely.

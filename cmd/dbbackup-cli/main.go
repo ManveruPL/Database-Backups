@@ -16,6 +16,7 @@ import (
 	"github.com/netivo/db-backup/internal/models"
 	"github.com/netivo/db-backup/internal/scheduler"
 	"github.com/netivo/db-backup/internal/storage"
+	"github.com/netivo/db-backup/internal/version"
 )
 
 func main() {
@@ -39,6 +40,10 @@ func run(args []string) int {
 		if len(rest) == 0 {
 			return 2
 		}
+		return 0
+	}
+	if rest[0] == "version" || rest[0] == "-v" || rest[0] == "--version" {
+		fmt.Println(version.String())
 		return 0
 	}
 
@@ -104,6 +109,7 @@ Commands:
   profile delete <profile>      Delete a backup profile (ID or name)
   history [profile] [--limit N] Show recent backup run history
   daemon [flags]                Run headless cron scheduler daemon
+  version                       Show version and build metadata
   help                          Show this help message`)
 }
 

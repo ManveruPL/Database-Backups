@@ -21,6 +21,7 @@ export default function App() {
   const [progressByProfile, setProgressByProfile] = useState<Record<string, ProgressEvent>>({})
   const [editingProfile, setEditingProfile] = useState<models.Profile | null | undefined>(undefined)
   const [historyProfile, setHistoryProfile] = useState<models.Profile | null>(null)
+  const [appVersion, setAppVersion] = useState('')
   const [toast, setToast] = useState<Toast | null>(null)
 
   const notify = useCallback((kind: 'success' | 'error', message: string) => {
@@ -46,6 +47,10 @@ export default function App() {
 
   useEffect(() => {
     void loadDashboard()
+    api
+      .getVersion()
+      .then((info) => setAppVersion(info.version))
+      .catch(() => undefined)
     const offProgress = api.onProgress((ev) => {
       setProgressByProfile((prev) => ({ ...prev, [ev.profileId]: ev }))
       setItems((prev) =>
@@ -158,7 +163,14 @@ export default function App() {
               <Database className="h-5 w-5" />
             </div>
             <div>
-              <h1 className="text-base font-semibold leading-tight">Netivo DB Backup</h1>
+              <h1 className="flex items-center gap-2 text-base font-semibold leading-tight">
+                Netivo DB Backup
+                {appVersion ? (
+                  <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-400">
+                    v{appVersion}
+                  </span>
+                ) : null}
+              </h1>
               <p className="text-[11px] text-slate-400">
                 Verified MySQL/MariaDB backups · Minimizes to tray
               </p>

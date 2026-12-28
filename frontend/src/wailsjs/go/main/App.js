@@ -34,6 +34,10 @@ export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
 
+export function GetVersion() {
+  return window['go']['main']['App']['GetVersion']();
+}
+
 export function ImportProfilesDialog(arg1, arg2) {
   return window['go']['main']['App']['ImportProfilesDialog'](arg1, arg2);
 }

@@ -10,5 +10,12 @@
   "author": {
     "name": "Netivo",
     "email": "support@netivo.local"
+  },
+  "info": {
+    "companyName": "Netivo",
+    "productName": "Netivo DB Backup",
+    "productVersion": "2.0.0",
+    "copyright": "Copyright © 2026 Netivo",
+    "comments": "Cross-platform verified MySQL/MariaDB backup utility"
   }
 }

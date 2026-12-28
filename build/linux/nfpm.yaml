@@ -1,0 +1,58 @@
+name: "database-backups"
+arch: "amd64"
+platform: "linux"
+version: "${VERSION}"
+release: "1"
+section: "utils"
+priority: "optional"
+maintainer: "Michał Świątek <michau.swiatek@gmail.com>"
+description: |
+  Cross-platform verified MySQL/MariaDB backup utility.
+  Includes the desktop UI, the dbbackup-cli command-line tool,
+  and a systemd background scheduler service.
+vendor: "ManveruPL"
+homepage: "https://github.com/ManveruPL/Database-Backups"
+license: "GPL-3.0-only"
+
+overrides:
+  deb:
+    recommends:
+      - libgtk-3-0
+      - libwebkit2gtk-4.1-0
+      - libayatana-appindicator3-1
+  rpm:
+    recommends:
+      - gtk3
+      - webkit2gtk4.1
+      - libayatana-appindicator-gtk3
+
+contents:
+  - src: ./build/bin/database-backups
+    dst: /usr/bin/database-backups
+    file_info:
+      mode: 0755
+  - src: ./build/bin/dbbackup-cli
+    dst: /usr/bin/dbbackup-cli
+    file_info:
+      mode: 0755
+  - src: ./build/linux/database-backups.desktop
+    dst: /usr/share/applications/database-backups.desktop
+    file_info:
+      mode: 0644
+  - src: ./build/appicon.png
+    dst: /usr/share/icons/hicolor/256x256/apps/database-backups.png
+    file_info:
+      mode: 0644
+  - src: ./build/linux/database-backups.service
+    dst: /usr/lib/systemd/system/database-backups.service
+    file_info:
+      mode: 0644
+  - src: ./LICENSE
+    dst: /usr/share/licenses/database-backups/LICENSE
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ./build/linux/scripts/postinstall.sh
+  preremove: ./build/linux/scripts/preremove.sh
+  postremove: ./build/linux/scripts/postremove.sh

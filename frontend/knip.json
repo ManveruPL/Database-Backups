@@ -1,5 +1,5 @@
 {
-  "ignore": ["src/wailsjs/**"],
   "entry": ["src/main.tsx"],
-  "project": ["src/**/*.{ts,tsx}"]
+  "project": ["src/**/*.{ts,tsx}"],
+  "ignoreDependencies": ["tailwindcss"]
 }

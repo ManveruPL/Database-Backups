@@ -72,3 +72,11 @@ export function statusLabel(status: string): string {
       return status
   }
 }
+
+export function parseIntSafe(raw: string, fallback: number, min = 0, max = 1_000_000): number {
+  const parsed = Number.parseInt(raw, 10)
+  if (!Number.isFinite(parsed)) return fallback
+  if (parsed < min) return min
+  if (parsed > max) return max
+  return parsed
+}

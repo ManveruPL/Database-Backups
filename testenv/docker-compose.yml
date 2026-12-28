@@ -1,0 +1,62 @@
+name: netivo-db-backup-testenv
+
+services:
+  mysql-source:
+    build:
+      context: .
+      dockerfile: mysql/Dockerfile
+    container_name: netivo-test-mysql-source
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: wp_test
+      # wp_user with password s3cr3t!'"$&; is created in init.sql to avoid mysql entrypoint quoting bug.
+    ports:
+      - "127.0.0.1:33060:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -prootpass --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  mysql-restore:
+    image: mysql:8.0
+    container_name: netivo-test-mysql-restore
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: rootpass
+      MYSQL_DATABASE: wp_restore
+    ports:
+      - "127.0.0.1:33061:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -prootpass --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+
+  ssh-host:
+    build: ./ssh
+    container_name: netivo-test-ssh
+    ports:
+      - "127.0.0.1:2222:22"
+    depends_on:
+      mysql-source:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: netivo-test-mailpit
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"

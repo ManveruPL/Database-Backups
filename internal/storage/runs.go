@@ -112,6 +112,26 @@ func (s *Store) ListRecentRuns(ctx context.Context, limit int) ([]models.BackupR
 	return collectRuns(rows)
 }
 
+// GetLastSuccessfulRun returns the newest verified successful backup run for a profile.
+// Returns (nil, nil) if no verified successful run exists.
+func (s *Store) GetLastSuccessfulRun(ctx context.Context, profileID string) (*models.BackupRun, error) {
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+runSelectColumns+`
+		 FROM backup_runs
+		 WHERE profile_id = ? AND status = 'success' AND crc_verified = 1
+		 ORDER BY started_at DESC LIMIT 1`,
+		profileID,
+	)
+	r, err := scanRun(row)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("storage: get last successful run: %w", err)
+	}
+	return &r, nil
+}
+
 // ListUnprunedSuccessfulRuns returns all verified, unpruned successful runs for a profile ordered newest-first.
 func (s *Store) ListUnprunedSuccessfulRuns(ctx context.Context, profileID string) ([]models.BackupRun, error) {
 	rows, err := s.db.QueryContext(ctx,

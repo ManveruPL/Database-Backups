@@ -18,8 +18,10 @@ import (
 
 // Store wraps the SQLite database connection and secret vault.
 type Store struct {
-	db    *sql.DB
-	vault *crypto.Vault
+	db          *sql.DB
+	vault       *crypto.Vault
+	lockDir     string
+	tempLockDir bool
 }
 
 // DefaultDBPath returns the OS-conventional path for netivo.db.
@@ -115,24 +117,52 @@ func Open(dbPath string, vault *crypto.Vault) (*Store, error) {
 		return nil, errors.New("storage: PRAGMA foreign_keys is not enabled")
 	}
 
-	s := &Store{db: db, vault: vault}
+	var lockDir string
+	var tempLockDir bool
+	if isMemory {
+		lockDir, err = os.MkdirTemp("", "netivo-locks-*")
+		if err != nil {
+			_ = db.Close()
+			return nil, fmt.Errorf("storage: create temp lock dir: %w", err)
+		}
+		tempLockDir = true
+	} else {
+		lockDir = filepath.Join(filepath.Dir(dbPath), "locks")
+	}
+
+	s := &Store{db: db, vault: vault, lockDir: lockDir, tempLockDir: tempLockDir}
 	if err := s.migrate(ctx); err != nil {
-		_ = db.Close()
+		_ = s.Close()
 		return nil, err
 	}
 	if _, err := s.RecoverStaleRuns(ctx); err != nil {
-		_ = db.Close()
+		_ = s.Close()
 		return nil, err
 	}
 	return s, nil
 }
 
-// Close closes the underlying SQLite connection pool.
+// Close closes the underlying SQLite connection pool and cleans up temporary lock dirs.
 func (s *Store) Close() error {
-	if s == nil || s.db == nil {
+	if s == nil {
 		return nil
 	}
-	return s.db.Close()
+	var err error
+	if s.db != nil {
+		err = s.db.Close()
+	}
+	if s.tempLockDir && s.lockDir != "" {
+		_ = os.RemoveAll(s.lockDir)
+	}
+	return err
+}
+
+// LockDir returns the directory used for cross-process profile lockfiles.
+func (s *Store) LockDir() string {
+	if s == nil {
+		return ""
+	}
+	return s.lockDir
 }
 
 // DB exposes the underlying *sql.DB for diagnostics and tests.

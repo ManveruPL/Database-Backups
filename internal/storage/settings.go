@@ -59,6 +59,9 @@ func (s *Store) GetAppSettings(ctx context.Context) (models.AppSettings, error) 
 	if cfg.MinFreeDiskGB < 0 {
 		cfg.MinFreeDiskGB = 0
 	}
+	if _, err := s.GetSetting(ctx, "hard_stop_on_low_disk", &cfg.HardStopOnLowDisk); err != nil {
+		return cfg, err
+	}
 	if _, err := s.GetSetting(ctx, "mysqldump_path", &cfg.MysqldumpPath); err != nil {
 		return cfg, err
 	}
@@ -85,6 +88,7 @@ func (s *Store) SaveAppSettings(ctx context.Context, cfg models.AppSettings) err
 	}{
 		{"max_concurrent_jobs", cfg.MaxConcurrentJobs},
 		{"min_free_disk_gb", cfg.MinFreeDiskGB},
+		{"hard_stop_on_low_disk", cfg.HardStopOnLowDisk},
 		{"mysqldump_path", cfg.MysqldumpPath},
 		{"start_minimized", cfg.StartMinimized},
 		{"start_on_login", cfg.StartOnLogin},

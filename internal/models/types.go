@@ -98,6 +98,7 @@ type BackupRun struct {
 type AppSettings struct {
 	MaxConcurrentJobs int    `json:"maxConcurrentJobs"`
 	MinFreeDiskGB     int    `json:"minFreeDiskGb"`
+	HardStopOnLowDisk bool   `json:"hardStopOnLowDisk"`
 	MysqldumpPath     string `json:"mysqldumpPath"`
 	StartMinimized    bool   `json:"startMinimized"`
 	StartOnLogin      bool   `json:"startOnLogin"`

@@ -15,6 +15,8 @@ export function GetDashboard():Promise<Array<models.ProfileDashboardItem>>;
 
 export function GetHistory(arg1:string,arg2:number):Promise<Array<models.BackupRun>>;
 
+export function GetNotificationSettings():Promise<models.NotificationSettings>;
+
 export function GetProfile(arg1:string):Promise<models.Profile>;
 
 export function GetSettings():Promise<models.AppSettings>;
@@ -37,10 +39,14 @@ export function RunAllDue():Promise<number>;
 
 export function RunBackup(arg1:string):Promise<void>;
 
+export function SaveNotificationSettings(arg1:models.NotificationSaveRequest):Promise<models.NotificationSettings>;
+
 export function SaveProfile(arg1:models.ProfileSaveRequest):Promise<models.Profile>;
 
 export function SaveSettings(arg1:models.AppSettings):Promise<void>;
 
 export function TestConnection(arg1:models.ProfileSaveRequest):Promise<models.ConnectionTestResult>;
+
+export function TestNotification(arg1:models.NotificationSaveRequest,arg2:string):Promise<Array<models.NotificationChannelResult>>;
 
 export function ToggleProfileEnabled(arg1:string,arg2:boolean):Promise<models.Profile>;

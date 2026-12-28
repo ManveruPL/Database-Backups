@@ -15,6 +15,7 @@ import (
 	"github.com/netivo/db-backup/internal/autostart"
 	"github.com/netivo/db-backup/internal/backup"
 	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/notify"
 	"github.com/netivo/db-backup/internal/retention"
 	"github.com/netivo/db-backup/internal/scheduler"
 	"github.com/netivo/db-backup/internal/storage"
@@ -439,6 +440,39 @@ func (a *App) ImportProfilesDialog(passphrase string, overwrite bool) (*models.I
 	}
 	_ = a.scheduler.Reload(a.opCtx())
 	return res, nil
+}
+
+// GetNotificationSettings loads failure notification settings without exposing raw secrets.
+func (a *App) GetNotificationSettings() (models.NotificationSettings, error) {
+	return a.store.GetNotificationSettings(a.opCtx())
+}
+
+// SaveNotificationSettings persists failure notification settings and optional encrypted secrets.
+func (a *App) SaveNotificationSettings(req models.NotificationSaveRequest) (models.NotificationSettings, error) {
+	return a.store.SaveNotificationSettings(a.opCtx(), req.Settings, req.Secrets)
+}
+
+// TestNotification sends a synthetic test alert to one channel ("smtp", "google_chat", "slack") or "all".
+// Nil secret update fields fall back to currently saved encrypted credentials.
+func (a *App) TestNotification(req models.NotificationSaveRequest, channel string) ([]models.NotificationChannelResult, error) {
+	ctx, cancel := context.WithTimeout(a.opCtx(), 30*time.Second)
+	defer cancel()
+
+	sec, err := a.store.GetNotificationSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if req.Secrets.SMTPPassword != nil {
+		sec.SMTPPassword = *req.Secrets.SMTPPassword
+	}
+	if req.Secrets.GoogleChatWebhook != nil {
+		sec.GoogleChatWebhook = *req.Secrets.GoogleChatWebhook
+	}
+	if req.Secrets.SlackWebhook != nil {
+		sec.SlackWebhook = *req.Secrets.SlackWebhook
+	}
+
+	return notify.NewDispatcher(a.store).SendTest(ctx, req.Settings, sec, channel), nil
 }
 
 // GetVersion returns build-time version and runtime metadata.

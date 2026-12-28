@@ -26,6 +26,10 @@ export function GetHistory(arg1, arg2) {
   return window['go']['main']['App']['GetHistory'](arg1, arg2);
 }
 
+export function GetNotificationSettings() {
+  return window['go']['main']['App']['GetNotificationSettings']();
+}
+
 export function GetProfile(arg1) {
   return window['go']['main']['App']['GetProfile'](arg1);
 }
@@ -70,6 +74,10 @@ export function RunBackup(arg1) {
   return window['go']['main']['App']['RunBackup'](arg1);
 }
 
+export function SaveNotificationSettings(arg1) {
+  return window['go']['main']['App']['SaveNotificationSettings'](arg1);
+}
+
 export function SaveProfile(arg1) {
   return window['go']['main']['App']['SaveProfile'](arg1);
 }
@@ -80,6 +88,10 @@ export function SaveSettings(arg1) {
 
 export function TestConnection(arg1) {
   return window['go']['main']['App']['TestConnection'](arg1);
+}
+
+export function TestNotification(arg1, arg2) {
+  return window['go']['main']['App']['TestNotification'](arg1, arg2);
 }
 
 export function ToggleProfileEnabled(arg1, arg2) {

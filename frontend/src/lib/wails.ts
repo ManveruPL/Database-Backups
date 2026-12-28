@@ -5,6 +5,7 @@ import {
   ExportProfilesDialog,
   GetDashboard,
   GetHistory,
+  GetNotificationSettings,
   GetSettings,
   GetVersion,
   ImportProfilesDialog,
@@ -14,9 +15,11 @@ import {
   ResetHostKeyFingerprint,
   RunAllDue,
   RunBackup,
+  SaveNotificationSettings,
   SaveProfile,
   SaveSettings,
   TestConnection,
+  TestNotification,
   ToggleProfileEnabled,
 } from '../wailsjs/go/main/App'
 import { models } from '../wailsjs/go/models'
@@ -50,6 +53,10 @@ export const api = {
   cancelBackup: (profileId: string) => CancelBackup(profileId),
   getHistory: (profileId: string, limit = 100) => GetHistory(profileId, limit),
   getSettings: () => GetSettings(),
+  getNotificationSettings: () => GetNotificationSettings(),
+  saveNotificationSettings: (req: models.NotificationSaveRequest) => SaveNotificationSettings(req),
+  testNotification: (req: models.NotificationSaveRequest, channel: string) =>
+    TestNotification(req, channel),
   getVersion: () => GetVersion(),
   saveSettings: (cfg: models.AppSettings) => SaveSettings(cfg),
   checkDiskStatus: (path: string) => CheckDiskStatus(path),

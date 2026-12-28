@@ -159,3 +159,40 @@ func NewDefaultProfile() Profile {
 		TimeoutSeconds:     1800,
 	}
 }
+
+// ProfileDashboardItem combines a profile with live runtime state for the desktop UI.
+type ProfileDashboardItem struct {
+	Profile   Profile    `json:"profile"`
+	IsRunning bool       `json:"isRunning"`
+	LastRun   *BackupRun `json:"lastRun,omitempty"`
+	NextRun   string     `json:"nextRun,omitempty"`
+}
+
+// ProfileSaveRequest carries profile fields and optional secret updates from the UI.
+type ProfileSaveRequest struct {
+	Profile Profile       `json:"profile"`
+	Secrets SecretUpdates `json:"secrets"`
+}
+
+// ImportResult summarizes an encrypted profile bundle import operation.
+type ImportResult struct {
+	Imported int `json:"imported"`
+	Updated  int `json:"updated"`
+	Skipped  int `json:"skipped"`
+}
+
+// DiskStatus summarizes drive/mount availability and free space for UI display.
+type DiskStatus struct {
+	Path           string `json:"path"`
+	TotalBytes     uint64 `json:"totalBytes"`
+	AvailableBytes uint64 `json:"availableBytes"`
+	LowSpace       bool   `json:"lowSpace"`
+	Error          string `json:"error,omitempty"`
+}
+
+// BackupCompletedEvent is emitted over Wails IPC when a backup run finishes.
+type BackupCompletedEvent struct {
+	ProfileID string     `json:"profileId"`
+	Run       *BackupRun `json:"run,omitempty"`
+	Error     string     `json:"error,omitempty"`
+}

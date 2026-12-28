@@ -1,0 +1,6 @@
+{
+  "ignorePatterns": ["src/wailsjs/**", "dist/**", "node_modules/**"],
+  "rules": {
+    "no-unused-vars": "error"
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "ignorePatterns": ["src/wailsjs/**", "dist/**"],
+  "singleQuote": true,
+  "semi": false,
+  "trailingComma": "all",
+  "printWidth": 100
+}

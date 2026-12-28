@@ -7,12 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
-	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/retention"
 	"github.com/netivo/db-backup/internal/storage"
 )
 
@@ -22,6 +21,7 @@ const progressEmitInterval = 250 * time.Millisecond
 type Engine struct {
 	store          *storage.Store
 	knownHostsPath string
+	lockDir        string
 }
 
 // NewEngine creates a backup Engine backed by store.
@@ -29,6 +29,7 @@ func NewEngine(store *storage.Store) *Engine {
 	return &Engine{
 		store:          store,
 		knownHostsPath: DefaultKnownHostsPath(),
+		lockDir:        store.LockDir(),
 	}
 }
 
@@ -37,38 +38,15 @@ func (e *Engine) SetKnownHostsPath(path string) {
 	e.knownHostsPath = path
 }
 
+// SetLockDir overrides the cross-process profile lock directory (useful for tests).
+func (e *Engine) SetLockDir(dir string) {
+	e.lockDir = dir
+}
+
 // CheckDestinationRoot verifies the target volume/mount root exists before MkdirAll,
 // preventing backups from silently writing to an OS drive when an external 4 TB drive is unmounted.
 func CheckDestinationRoot(localDest string) error {
-	if strings.TrimSpace(localDest) == "" {
-		return errors.New("local destination path is empty")
-	}
-	abs, err := filepath.Abs(localDest)
-	if err != nil {
-		return fmt.Errorf("resolve destination path: %w", err)
-	}
-	if runtime.GOOS == "windows" {
-		vol := filepath.VolumeName(abs)
-		if vol == "" {
-			return fmt.Errorf("invalid Windows destination path %q", localDest)
-		}
-		root := vol + `\`
-		if _, err := os.Stat(root); err != nil {
-			return fmt.Errorf("backup drive %s is unavailable or unmounted: %w", root, err)
-		}
-		return nil
-	}
-
-	// On macOS/Linux, guard standard mount prefixes (/Volumes/<name>, /mnt/<name>, /media/<user>/<name>).
-	clean := filepath.ToSlash(filepath.Clean(abs))
-	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
-	if len(parts) >= 2 && (parts[0] == "Volumes" || parts[0] == "mnt") {
-		mountRoot := "/" + parts[0] + "/" + parts[1]
-		if _, err := os.Stat(mountRoot); err != nil {
-			return fmt.Errorf("backup mount %s is unavailable or unmounted: %w", mountRoot, err)
-		}
-	}
-	return nil
+	return retention.CheckDestinationRoot(localDest)
 }
 
 // RunBackup executes a full backup pipeline for profileID with atomic .part -> .sql.gz
@@ -92,9 +70,25 @@ func (e *Engine) RunBackup(
 		return nil, err
 	}
 
-	if err := CheckDestinationRoot(p.LocalDest); err != nil {
+	lock, err := TryAcquireProfileLock(e.lockDir, p.ID)
+	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = lock.Release() }()
+
+	var lowDiskWarning string
+	if _, err := retention.CheckDiskSpace(p.LocalDest, settings.MinFreeDiskGB); err != nil {
+		var lowErr *retention.InsufficientDiskSpaceError
+		if errors.As(err, &lowErr) {
+			if settings.HardStopOnLowDisk {
+				return nil, err
+			}
+			lowDiskWarning = err.Error()
+		} else {
+			return nil, err
+		}
+	}
+
 	profileDir := filepath.Join(p.LocalDest, SanitizeFilename(p.Name))
 	if err := os.MkdirAll(profileDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create backup folder %s: %w", profileDir, err)
@@ -137,6 +131,9 @@ func (e *Engine) RunBackup(
 			BytesPerSecond: bps,
 			Message:        msg,
 		})
+	}
+	if lowDiskWarning != "" {
+		emit("warning", 0, 0, 0, lowDiskWarning)
 	}
 
 	cleanupPart := true
@@ -205,7 +202,17 @@ func (e *Engine) RunBackup(
 	cleanupPart = false
 
 	emit("done", verifyRes.CompressedBytes, verifyRes.CompressedBytes, 0, "Backup completed and verified")
-	return finish(models.RunStatusSuccess, true, finalPath, verifyRes.CompressedBytes, nil)
+	savedRun, _ := finish(models.RunStatusSuccess, true, finalPath, verifyRes.CompressedBytes, nil)
+
+	if p.RetentionCount > 0 {
+		pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer pruneCancel()
+		if pruneRes, pruneErr := retention.PruneProfile(pruneCtx, e.store, p.ID, p.RetentionCount); pruneErr == nil && len(pruneRes.PrunedRunIDs) > 0 {
+			emit("pruning", verifyRes.CompressedBytes, verifyRes.CompressedBytes, 0,
+				fmt.Sprintf("Pruned %d old backup(s)", len(pruneRes.PrunedRunIDs)))
+		}
+	}
+	return savedRun, nil
 }
 
 // TestProfile loads profile credentials/settings and executes categorized connection tests.

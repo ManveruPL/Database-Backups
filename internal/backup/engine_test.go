@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -17,6 +18,7 @@ import (
 	"github.com/klauspost/compress/gzip"
 	"github.com/netivo/db-backup/internal/crypto"
 	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/retention"
 	"github.com/netivo/db-backup/internal/storage"
 	"golang.org/x/crypto/ssh"
 )
@@ -28,6 +30,19 @@ const testUTF8Payload = "-- MySQL dump 10.13\n" +
 
 // TestMain intercepts GO_WANT_HELPER_PROCESS=1 to emulate mysqldump in Direct mode tests.
 func TestMain(m *testing.M) {
+	if os.Getenv("GO_WANT_LOCK_HELPER") == "1" {
+		lockDir := os.Getenv("HELPER_LOCK_DIR")
+		profileID := os.Getenv("HELPER_LOCK_PROFILE")
+		lock, err := TryAcquireProfileLock(lockDir, profileID)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "helper lock failed: %v\n", err)
+			os.Exit(2)
+		}
+		fmt.Println("LOCKED")
+		_, _ = io.ReadAll(os.Stdin)
+		_ = lock.Release()
+		os.Exit(0)
+	}
 	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
 		mode := os.Getenv("HELPER_DUMP_MODE")
 		if len(os.Args) > 1 && os.Args[1] == "--version" {
@@ -353,4 +368,88 @@ func TestEngineSSHStreamEndToEnd(t *testing.T) {
 		t.Fatalf("expected pinned fingerprint %s, got %s", hostFP, after.SSHHostKeyFingerprint)
 	}
 	assertNoPartFiles(t, destDir)
+}
+
+func TestEngineLockDiskStopAndAutoPrune(t *testing.T) {
+	ctx := context.Background()
+	eng, store := newTestEngine(t)
+
+	destDir := t.TempDir()
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	settings := models.DefaultAppSettings()
+	settings.MysqldumpPath = testExe
+	if err := store.SaveAppSettings(ctx, settings); err != nil {
+		t.Fatalf("SaveAppSettings: %v", err)
+	}
+
+	p := models.NewDefaultProfile()
+	p.Name = "Phase2 Site"
+	p.TransferMode = models.TransferModeDirect
+	p.DBName = "wp_phase2"
+	p.DBUser = "wp_user"
+	p.LocalDest = destDir
+	p.RetentionCount = 1
+	created, err := store.CreateProfile(ctx, &p, models.ProfileSecrets{DBPassword: "s3cr3t!'$"})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
+	t.Setenv("HELPER_DUMP_MODE", "ok")
+
+	// (a) Already locked profile must return ErrProfileLocked immediately.
+	lock, err := TryAcquireProfileLock(store.LockDir(), created.ID)
+	if err != nil {
+		t.Fatalf("TryAcquireProfileLock: %v", err)
+	}
+	if _, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil); !errors.Is(err, ErrProfileLocked) {
+		_ = lock.Release()
+		t.Fatalf("expected ErrProfileLocked, got %v", err)
+	}
+	_ = lock.Release()
+
+	// (b) HardStopOnLowDisk=true with impossibly high MinFreeDiskGB blocks pre-flight.
+	settings.MinFreeDiskGB = 10_000_000
+	settings.HardStopOnLowDisk = true
+	if err := store.SaveAppSettings(ctx, settings); err != nil {
+		t.Fatalf("SaveAppSettings hard stop: %v", err)
+	}
+	if _, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil); err == nil {
+		t.Fatal("expected low-disk hard stop error")
+	} else {
+		var lowErr *retention.InsufficientDiskSpaceError
+		if !errors.As(err, &lowErr) {
+			t.Fatalf("expected *retention.InsufficientDiskSpaceError, got %v", err)
+		}
+	}
+
+	// (c) Post-success auto-pruning with RetentionCount=1 removes older backup.
+	settings.MinFreeDiskGB = 0
+	settings.HardStopOnLowDisk = false
+	if err := store.SaveAppSettings(ctx, settings); err != nil {
+		t.Fatalf("SaveAppSettings reset: %v", err)
+	}
+	r1, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil)
+	if err != nil {
+		t.Fatalf("first RunBackup: %v", err)
+	}
+	time.Sleep(1100 * time.Millisecond) // ensure distinct timestamped filename & started_at
+	r2, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil)
+	if err != nil {
+		t.Fatalf("second RunBackup: %v", err)
+	}
+
+	if _, err := os.Stat(r1.FilePath); !os.IsNotExist(err) {
+		t.Fatalf("expected older backup %s to be pruned", r1.FilePath)
+	}
+	if _, err := os.Stat(r2.FilePath); err != nil {
+		t.Fatalf("expected newer backup %s to remain, err=%v", r2.FilePath, err)
+	}
+	gotR1, _ := store.GetRun(ctx, r1.ID)
+	if gotR1.PrunedAt == "" {
+		t.Fatal("expected pruned_at to be recorded for r1")
+	}
 }

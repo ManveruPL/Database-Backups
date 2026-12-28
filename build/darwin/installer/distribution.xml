@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+  <title>Database Backups</title>
+  <license file="LICENSE" mime-type="text/plain"/>
+  <options customize="always" require-scripts="false" rootVolumeOnly="true" hostArchitectures="x86_64,arm64"/>
+  <domains enable_localSystem="true"/>
+
+  <choices-outline>
+    <line choice="app"/>
+    <line choice="cli"/>
+    <line choice="desktop"/>
+    <line choice="service"/>
+    <line choice="open"/>
+  </choices-outline>
+
+  <choice id="app"
+          title="Database Backups App (Required)"
+          description="Installs Database Backups.app to /Applications and an uninstaller script to /usr/local/share/database-backups/uninstall.sh."
+          enabled="false"
+          selected="true">
+    <pkg-ref id="com.manverupl.databasebackups.pkg.app"/>
+  </choice>
+
+  <choice id="cli"
+          title="CLI Tool (dbbackup-cli) in PATH"
+          description="Installs the universal dbbackup-cli binary to /usr/local/bin and registers /etc/paths.d/database-backups so you can run dbbackup-cli from any terminal."
+          selected="true">
+    <pkg-ref id="com.manverupl.databasebackups.pkg.cli"/>
+  </choice>
+
+  <choice id="desktop"
+          title="Create Desktop Shortcut"
+          description="Creates a Database Backups shortcut on the current user's Desktop pointing to /Applications/Database Backups.app."
+          selected="true">
+    <pkg-ref id="com.manverupl.databasebackups.pkg.desktop"/>
+  </choice>
+
+  <choice id="service"
+          title="Background Scheduler Service (launchd)"
+          description="Installs and starts the com.manverupl.databasebackups.daemon LaunchDaemon so scheduled backups run automatically in the background. Shared data is stored in /Library/Application Support/DatabaseBackups."
+          selected="true">
+    <pkg-ref id="com.manverupl.databasebackups.pkg.service"/>
+  </choice>
+
+  <choice id="open"
+          title="Open Database Backups after installation"
+          description="Launches Database Backups.app once installation finishes."
+          selected="true">
+    <pkg-ref id="com.manverupl.databasebackups.pkg.open"/>
+  </choice>
+
+  <pkg-ref id="com.manverupl.databasebackups.pkg.app" version="__VERSION__" onConclusion="none">app.pkg</pkg-ref>
+  <pkg-ref id="com.manverupl.databasebackups.pkg.cli" version="__VERSION__" onConclusion="none">cli.pkg</pkg-ref>
+  <pkg-ref id="com.manverupl.databasebackups.pkg.desktop" version="__VERSION__" onConclusion="none">desktop-shortcut.pkg</pkg-ref>
+  <pkg-ref id="com.manverupl.databasebackups.pkg.service" version="__VERSION__" onConclusion="none">service.pkg</pkg-ref>
+  <pkg-ref id="com.manverupl.databasebackups.pkg.open" version="__VERSION__" onConclusion="none">open-app.pkg</pkg-ref>
+</installer-gui-script>

@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+LABEL="com.manverupl.databasebackups.daemon"
+PLIST="/Library/LaunchDaemons/${LABEL}.plist"
+DATA_DIR="/Library/Application Support/DatabaseBackups"
+LOG_DIR="/Library/Logs/DatabaseBackups"
+CLI_BIN="/usr/local/bin/dbbackup-cli"
+
+mkdir -p "${DATA_DIR}" "${LOG_DIR}"
+chown root:wheel "${PLIST}"
+chmod 0644 "${PLIST}"
+
+if [ -x "${CLI_BIN}" ]; then
+  "${CLI_BIN}" vault init --dir "${DATA_DIR}" --mode 0660
+fi
+
+chown -R root:admin "${DATA_DIR}"
+chmod 2770 "${DATA_DIR}"
+for f in "${DATA_DIR}/vault.key" "${DATA_DIR}/backups.db" "${DATA_DIR}/backups.db-wal" "${DATA_DIR}/backups.db-shm"; do
+  if [ -e "$f" ]; then
+    chmod 0660 "$f"
+  fi
+done
+
+# Grant the active console user access if they are not in the admin group.
+CONSOLE_USER="$(stat -f "%Su" /dev/console 2>/dev/null || true)"
+if [ -n "${CONSOLE_USER}" ] && [ "${CONSOLE_USER}" != "root" ] && [ "${CONSOLE_USER}" != "loginwindow" ]; then
+  if ! id -Gn "${CONSOLE_USER}" 2>/dev/null | tr ' ' '\n' | grep -qx "admin"; then
+    chmod -R +a "user:${CONSOLE_USER} allow read,write,append,execute,delete,add_file,add_subdirectory,list,search,readattr,writeattr,readextattr,writeextattr,readsecurity" "${DATA_DIR}" || true
+  fi
+fi
+
+# Reload cleanly (supports fresh install and upgrades).
+launchctl bootout "system/${LABEL}" >/dev/null 2>&1 || true
+launchctl bootstrap system "${PLIST}" || launchctl load -w "${PLIST}"
+exit 0

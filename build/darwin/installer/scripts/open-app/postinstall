@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CONSOLE_USER="$(stat -f "%Su" /dev/console 2>/dev/null || true)"
+if [ -z "${CONSOLE_USER}" ] || [ "${CONSOLE_USER}" = "root" ] || [ "${CONSOLE_USER}" = "loginwindow" ]; then
+  exit 0
+fi
+
+UID_NUM="$(id -u "${CONSOLE_USER}" 2>/dev/null || true)"
+if [ -z "${UID_NUM}" ] || [ ! -d "/Applications/Database Backups.app" ]; then
+  exit 0
+fi
+
+launchctl asuser "${UID_NUM}" open -a "/Applications/Database Backups.app" >/dev/null 2>&1 || true
+exit 0

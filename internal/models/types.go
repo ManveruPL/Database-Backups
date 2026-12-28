@@ -57,6 +57,7 @@ type Profile struct {
 	CronExpr              string `json:"cronExpr"`
 	RunMissedOnStartup    bool   `json:"runMissedOnStartup"`
 	RetentionCount        int    `json:"retentionCount"`
+	SizeChangeWarnPercent int    `json:"sizeChangeWarnPercent"`
 	TimeoutSeconds        int    `json:"timeoutSeconds"`
 	CreatedAt             string `json:"createdAt"`
 	UpdatedAt             string `json:"updatedAt"`
@@ -86,9 +87,10 @@ type BackupRun struct {
 	TransferMode string `json:"transferMode"`
 	FilePath     string `json:"filePath"`
 	BytesWritten int64  `json:"bytesWritten"`
-	CRCVerified  bool   `json:"crcVerified"`
-	ErrorMessage string `json:"errorMessage"`
-	StartedAt    string `json:"startedAt"`
+	CRCVerified    bool   `json:"crcVerified"`
+	ErrorMessage   string `json:"errorMessage"`
+	WarningMessage string `json:"warningMessage"`
+	StartedAt      string `json:"startedAt"`
 	FinishedAt   string `json:"finishedAt"`
 	DurationMs   int64  `json:"durationMs"`
 	PrunedAt     string `json:"prunedAt"`
@@ -154,9 +156,10 @@ func NewDefaultProfile() Profile {
 		DumpRoutines:       false,
 		DumpTriggers:       true,
 		DumpEvents:         false,
-		RunMissedOnStartup: true,
-		RetentionCount:     14,
-		TimeoutSeconds:     1800,
+		RunMissedOnStartup:    true,
+		RetentionCount:        14,
+		SizeChangeWarnPercent: 20,
+		TimeoutSeconds:        1800,
 	}
 }
 
@@ -201,6 +204,7 @@ type BackupCompletedEvent struct {
 type NotificationSettings struct {
 	Enabled              bool   `json:"enabled"`
 	NotifyOnCancelled    bool   `json:"notifyOnCancelled"`
+	NotifyOnWarnings     bool   `json:"notifyOnWarnings"`
 	SMTPEnabled          bool   `json:"smtpEnabled"`
 	SMTPHost             string `json:"smtpHost"`
 	SMTPPort             int    `json:"smtpPort"`
@@ -218,8 +222,9 @@ type NotificationSettings struct {
 // DefaultNotificationSettings returns safe defaults for notification settings.
 func DefaultNotificationSettings() NotificationSettings {
 	return NotificationSettings{
-		SMTPPort:     587,
-		SMTPSecurity: "starttls",
+		NotifyOnWarnings: true,
+		SMTPPort:         587,
+		SMTPSecurity:     "starttls",
 	}
 }
 

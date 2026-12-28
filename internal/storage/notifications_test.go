@@ -16,7 +16,7 @@ func TestNotificationSettingsEncryptionAndPartialUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetNotificationSettings defaults: %v", err)
 	}
-	if def.Enabled || def.SMTPPort != 587 || def.SMTPSecurity != "starttls" {
+	if def.Enabled || !def.NotifyOnWarnings || def.SMTPPort != 587 || def.SMTPSecurity != "starttls" {
 		t.Fatalf("unexpected defaults: %+v", def)
 	}
 
@@ -102,6 +102,16 @@ func TestNotificationSettingsEncryptionAndPartialUpdates(t *testing.T) {
 	}
 	if secAfter.SlackWebhook != "" || secAfter.SMTPPassword != smtpPass {
 		t.Fatalf("unexpected secrets after clear: %+v", secAfter)
+	}
+
+	// Saving explicit NotifyOnWarnings=false must persist cleanly.
+	saved3.NotifyOnWarnings = false
+	saved4, err := s.SaveNotificationSettings(ctx, saved3, models.NotificationSecretUpdates{})
+	if err != nil {
+		t.Fatalf("SaveNotificationSettings warn false: %v", err)
+	}
+	if saved4.NotifyOnWarnings {
+		t.Fatal("expected NotifyOnWarnings=false to persist")
 	}
 
 	// Invalid port and security must be rejected.

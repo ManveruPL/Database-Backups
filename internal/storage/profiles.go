@@ -49,6 +49,9 @@ func ValidateProfile(p *models.Profile) error {
 	if p.RetentionCount < 0 {
 		return fmt.Errorf("retention count cannot be negative, got %d", p.RetentionCount)
 	}
+	if p.SizeChangeWarnPercent < 0 || p.SizeChangeWarnPercent > 1000 {
+		return fmt.Errorf("size change warning percent must be between 0 and 1000, got %d", p.SizeChangeWarnPercent)
+	}
 	if p.TimeoutSeconds < 1 {
 		return fmt.Errorf("timeout seconds must be positive, got %d", p.TimeoutSeconds)
 	}
@@ -131,14 +134,14 @@ func (s *Store) CreateProfile(ctx context.Context, p *models.Profile, secrets mo
 			transfer_mode, ssh_host, ssh_port, ssh_user, ssh_auth_type, ssh_password_enc,
 			ssh_key_path, ssh_key_passphrase_enc, ssh_host_key_fingerprint, ssh_remote_tmp,
 			local_dest, gzip_level, dump_routines, dump_triggers, dump_events,
-			cron_expr, run_missed_on_startup, retention_count, timeout_seconds,
+			cron_expr, run_missed_on_startup, retention_count, size_change_warn_percent, timeout_seconds,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		cp.ID, cp.Name, boolToInt(cp.Enabled), cp.DBEngine, cp.DBHost, cp.DBPort, cp.DBName, cp.DBUser, dbPassEnc,
 		cp.TransferMode, cp.SSHHost, cp.SSHPort, cp.SSHUser, cp.SSHAuthType, sshPassEnc,
 		cp.SSHKeyPath, sshKeyPassEnc, cp.SSHHostKeyFingerprint, cp.SSHRemoteTmp,
 		cp.LocalDest, cp.GzipLevel, boolToInt(cp.DumpRoutines), boolToInt(cp.DumpTriggers), boolToInt(cp.DumpEvents),
-		cp.CronExpr, boolToInt(cp.RunMissedOnStartup), cp.RetentionCount, cp.TimeoutSeconds,
+		cp.CronExpr, boolToInt(cp.RunMissedOnStartup), cp.RetentionCount, cp.SizeChangeWarnPercent, cp.TimeoutSeconds,
 		cp.CreatedAt, cp.UpdatedAt,
 	)
 	if err != nil {
@@ -204,14 +207,14 @@ func (s *Store) UpdateProfile(ctx context.Context, p *models.Profile, updates mo
 			transfer_mode = ?, ssh_host = ?, ssh_port = ?, ssh_user = ?, ssh_auth_type = ?, ssh_password_enc = ?,
 			ssh_key_path = ?, ssh_key_passphrase_enc = ?, ssh_host_key_fingerprint = ?, ssh_remote_tmp = ?,
 			local_dest = ?, gzip_level = ?, dump_routines = ?, dump_triggers = ?, dump_events = ?,
-			cron_expr = ?, run_missed_on_startup = ?, retention_count = ?, timeout_seconds = ?,
+			cron_expr = ?, run_missed_on_startup = ?, retention_count = ?, size_change_warn_percent = ?, timeout_seconds = ?,
 			updated_at = ?
 		WHERE id = ?`,
 		cp.Name, boolToInt(cp.Enabled), cp.DBEngine, cp.DBHost, cp.DBPort, cp.DBName, cp.DBUser, curDBPass,
 		cp.TransferMode, cp.SSHHost, cp.SSHPort, cp.SSHUser, cp.SSHAuthType, curSSHPass,
 		cp.SSHKeyPath, curSSHKeyPass, cp.SSHHostKeyFingerprint, cp.SSHRemoteTmp,
 		cp.LocalDest, cp.GzipLevel, boolToInt(cp.DumpRoutines), boolToInt(cp.DumpTriggers), boolToInt(cp.DumpEvents),
-		cp.CronExpr, boolToInt(cp.RunMissedOnStartup), cp.RetentionCount, cp.TimeoutSeconds,
+		cp.CronExpr, boolToInt(cp.RunMissedOnStartup), cp.RetentionCount, cp.SizeChangeWarnPercent, cp.TimeoutSeconds,
 		cp.UpdatedAt, cp.ID,
 	)
 	if err != nil {
@@ -250,7 +253,7 @@ const profileSelectColumns = `
 	CASE WHEN ssh_key_passphrase_enc IS NOT NULL AND length(ssh_key_passphrase_enc) > 0 THEN 1 ELSE 0 END,
 	ssh_host_key_fingerprint, ssh_remote_tmp, local_dest, gzip_level,
 	dump_routines, dump_triggers, dump_events, cron_expr, run_missed_on_startup,
-	retention_count, timeout_seconds, created_at, updated_at`
+	retention_count, size_change_warn_percent, timeout_seconds, created_at, updated_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -268,7 +271,7 @@ func scanProfile(rs rowScanner) (models.Profile, error) {
 		&hasSSHKeyPass,
 		&p.SSHHostKeyFingerprint, &p.SSHRemoteTmp, &p.LocalDest, &p.GzipLevel,
 		&routines, &triggers, &events, &p.CronExpr, &runMissed,
-		&p.RetentionCount, &p.TimeoutSeconds, &p.CreatedAt, &p.UpdatedAt,
+		&p.RetentionCount, &p.SizeChangeWarnPercent, &p.TimeoutSeconds, &p.CreatedAt, &p.UpdatedAt,
 	)
 	if err != nil {
 		return models.Profile{}, err

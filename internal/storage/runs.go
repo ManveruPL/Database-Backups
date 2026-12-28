@@ -12,14 +12,14 @@ import (
 
 const runSelectColumns = `
 	id, profile_id, status, trigger, transfer_mode, file_path,
-	bytes_written, crc_verified, error_message, started_at, finished_at, duration_ms, pruned_at`
+	bytes_written, crc_verified, error_message, warning_message, started_at, finished_at, duration_ms, pruned_at`
 
 func scanRun(rs rowScanner) (models.BackupRun, error) {
 	var r models.BackupRun
 	var crc int
 	err := rs.Scan(
 		&r.ID, &r.ProfileID, &r.Status, &r.Trigger, &r.TransferMode, &r.FilePath,
-		&r.BytesWritten, &crc, &r.ErrorMessage, &r.StartedAt, &r.FinishedAt, &r.DurationMs, &r.PrunedAt,
+		&r.BytesWritten, &crc, &r.ErrorMessage, &r.WarningMessage, &r.StartedAt, &r.FinishedAt, &r.DurationMs, &r.PrunedAt,
 	)
 	if err != nil {
 		return models.BackupRun{}, err
@@ -36,10 +36,10 @@ func (s *Store) CreateRun(ctx context.Context, r *models.BackupRun) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO backup_runs (
 			id, profile_id, status, trigger, transfer_mode, file_path,
-			bytes_written, crc_verified, error_message, started_at, finished_at, duration_ms, pruned_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bytes_written, crc_verified, error_message, warning_message, started_at, finished_at, duration_ms, pruned_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.ProfileID, r.Status, r.Trigger, r.TransferMode, r.FilePath,
-		r.BytesWritten, boolToInt(r.CRCVerified), r.ErrorMessage, r.StartedAt, r.FinishedAt, r.DurationMs, r.PrunedAt,
+		r.BytesWritten, boolToInt(r.CRCVerified), r.ErrorMessage, r.WarningMessage, r.StartedAt, r.FinishedAt, r.DurationMs, r.PrunedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("storage: insert backup run: %w", err)
@@ -52,10 +52,10 @@ func (s *Store) UpdateRun(ctx context.Context, r *models.BackupRun) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE backup_runs SET
 			status = ?, file_path = ?, bytes_written = ?, crc_verified = ?,
-			error_message = ?, finished_at = ?, duration_ms = ?, pruned_at = ?
+			error_message = ?, warning_message = ?, finished_at = ?, duration_ms = ?, pruned_at = ?
 		WHERE id = ?`,
 		r.Status, r.FilePath, r.BytesWritten, boolToInt(r.CRCVerified),
-		r.ErrorMessage, r.FinishedAt, r.DurationMs, r.PrunedAt, r.ID,
+		r.ErrorMessage, r.WarningMessage, r.FinishedAt, r.DurationMs, r.PrunedAt, r.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("storage: update backup run: %w", err)
@@ -130,6 +130,27 @@ func (s *Store) GetLastSuccessfulRun(ctx context.Context, profileID string) (*mo
 		return nil, fmt.Errorf("storage: get last successful run: %w", err)
 	}
 	return &r, nil
+}
+
+// ListRecentSuccessfulRuns returns up to limit newest verified successful runs for profileID
+// (including pruned runs so historical sizes remain available for anomaly baselines),
+// excluding excludeRunID when non-empty.
+func (s *Store) ListRecentSuccessfulRuns(ctx context.Context, profileID, excludeRunID string, limit int) ([]models.BackupRun, error) {
+	if limit <= 0 {
+		limit = 5
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT `+runSelectColumns+`
+		 FROM backup_runs
+		 WHERE profile_id = ? AND status = 'success' AND crc_verified = 1 AND bytes_written > 0 AND id != ?
+		 ORDER BY started_at DESC LIMIT ?`,
+		profileID, excludeRunID, limit,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("storage: list recent successful runs: %w", err)
+	}
+	defer rows.Close()
+	return collectRuns(rows)
 }
 
 // ListUnprunedSuccessfulRuns returns all verified, unpruned successful runs for a profile ordered newest-first.

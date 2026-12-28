@@ -267,3 +267,63 @@ func TestAppSettingsRoundTrip(t *testing.T) {
 		t.Fatalf("settings mismatch: got %+v, want %+v", got, want)
 	}
 }
+
+func TestSizeWarnPercentAndWarningMessage(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, ":memory:")
+
+	p := sampleProfile("Anomaly Site")
+	if p.SizeChangeWarnPercent != 20 {
+		t.Fatalf("expected default SizeChangeWarnPercent=20, got %d", p.SizeChangeWarnPercent)
+	}
+	created, err := s.CreateProfile(ctx, &p, models.ProfileSecrets{})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	if created.SizeChangeWarnPercent != 20 {
+		t.Fatalf("expected persisted 20, got %d", created.SizeChangeWarnPercent)
+	}
+
+	// Explicit 0 disables size anomaly warning without falling back to 20.
+	created.SizeChangeWarnPercent = 0
+	updated, err := s.UpdateProfile(ctx, created, models.SecretUpdates{})
+	if err != nil {
+		t.Fatalf("UpdateProfile 0: %v", err)
+	}
+	if updated.SizeChangeWarnPercent != 0 {
+		t.Fatalf("expected explicit 0 preserved, got %d", updated.SizeChangeWarnPercent)
+	}
+
+	// Out-of-range thresholds must be rejected.
+	for _, bad := range []int{-1, 1001} {
+		updated.SizeChangeWarnPercent = bad
+		if _, err := s.UpdateProfile(ctx, updated, models.SecretUpdates{}); err == nil {
+			t.Fatalf("expected validation error for SizeChangeWarnPercent=%d", bad)
+		}
+	}
+
+	base := time.Date(2026, 12, 20, 3, 0, 0, 0, time.UTC)
+	r1 := &models.BackupRun{
+		ProfileID: created.ID, Status: models.RunStatusSuccess, Trigger: models.RunTriggerManual,
+		TransferMode: created.TransferMode, BytesWritten: 1000, CRCVerified: true,
+		StartedAt: base.Format(time.RFC3339), PrunedAt: base.Add(time.Hour).Format(time.RFC3339),
+	}
+	r2 := &models.BackupRun{
+		ProfileID: created.ID, Status: models.RunStatusSuccess, Trigger: models.RunTriggerManual,
+		TransferMode: created.TransferMode, BytesWritten: 2000, CRCVerified: true,
+		WarningMessage: "Backup size grew by 100.0%", StartedAt: base.Add(24 * time.Hour).Format(time.RFC3339),
+	}
+	_ = s.CreateRun(ctx, r1)
+	_ = s.CreateRun(ctx, r2)
+
+	gotR2, err := s.GetRun(ctx, r2.ID)
+	if err != nil || gotR2.WarningMessage != "Backup size grew by 100.0%" {
+		t.Fatalf("unexpected WarningMessage: %+v err=%v", gotR2, err)
+	}
+
+	// Includes pruned r1 and excludes r2 when excludeRunID=r2.ID.
+	prev, err := s.ListRecentSuccessfulRuns(ctx, created.ID, r2.ID, 5)
+	if err != nil || len(prev) != 1 || prev[0].ID != r1.ID {
+		t.Fatalf("expected only r1 in baseline runs, got %+v err=%v", prev, err)
+	}
+}

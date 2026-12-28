@@ -20,6 +20,7 @@ const (
 type storedNotificationConfig struct {
 	Enabled           bool   `json:"enabled"`
 	NotifyOnCancelled bool   `json:"notifyOnCancelled"`
+	NotifyOnWarnings  *bool  `json:"notifyOnWarnings,omitempty"`
 	SMTPEnabled       bool   `json:"smtpEnabled"`
 	SMTPHost          string `json:"smtpHost"`
 	SMTPPort          int    `json:"smtpPort"`
@@ -81,6 +82,9 @@ func (s *Store) GetNotificationSettings(ctx context.Context) (models.Notificatio
 	if ok {
 		out.Enabled = cfg.Enabled
 		out.NotifyOnCancelled = cfg.NotifyOnCancelled
+		if cfg.NotifyOnWarnings != nil {
+			out.NotifyOnWarnings = *cfg.NotifyOnWarnings
+		}
 		out.SMTPEnabled = cfg.SMTPEnabled
 		out.SMTPHost = cfg.SMTPHost
 		if cfg.SMTPPort > 0 {
@@ -155,9 +159,11 @@ func (s *Store) SaveNotificationSettings(ctx context.Context, cfg models.Notific
 		return cfg, errors.New(`storage: SMTP security must be "starttls", "tls", or "none"`)
 	}
 
+	notifyWarnings := cfg.NotifyOnWarnings
 	stored := storedNotificationConfig{
 		Enabled:           cfg.Enabled,
 		NotifyOnCancelled: cfg.NotifyOnCancelled,
+		NotifyOnWarnings:  &notifyWarnings,
 		SMTPEnabled:       cfg.SMTPEnabled,
 		SMTPHost:          strings.TrimSpace(cfg.SMTPHost),
 		SMTPPort:          cfg.SMTPPort,

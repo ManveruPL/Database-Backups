@@ -262,6 +262,14 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `,
 	},
+	{
+		version: 2,
+		sql: `
+ALTER TABLE profiles ADD COLUMN size_change_warn_percent INTEGER NOT NULL DEFAULT 20
+	CHECK (size_change_warn_percent >= 0 AND size_change_warn_percent <= 1000);
+ALTER TABLE backup_runs ADD COLUMN warning_message TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func (s *Store) migrate(ctx context.Context) error {

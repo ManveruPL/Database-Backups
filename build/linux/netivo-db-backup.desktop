@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Netivo DB Backup
+Comment=Cross-platform verified MySQL/MariaDB backup utility
+Exec=netivo-db-backup
+Icon=netivo-db-backup
+Terminal=false
+Categories=Utility;Database;
+StartupWMClass=netivo-db-backup

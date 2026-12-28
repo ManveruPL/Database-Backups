@@ -1,0 +1,162 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version override (e.g. 2.0.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-amd64
+            os: windows-latest
+            platform: windows/amd64
+          - name: macos-universal
+            os: macos-latest
+            platform: darwin/universal
+          - name: linux-amd64
+            os: ubuntu-24.04
+            platform: linux/amd64
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine version metadata
+        id: meta
+        shell: bash
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VER="${{ inputs.version }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF_NAME#v}"
+          else
+            VER="2.0.0-dev"
+          fi
+          SHA="$(git rev-parse --short HEAD)"
+          DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "commit=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "date=${DATE}" >> "$GITHUB_OUTPUT"
+          echo "ldflags=-s -w -X github.com/netivo/db-backup/internal/version.Version=${VER} -X github.com/netivo/db-backup/internal/version.Commit=${SHA} -X github.com/netivo/db-backup/internal/version.BuildDate=${DATE}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev pkg-config
+
+      - name: Install Wails v2 CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+
+      - name: Build & package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $ldflags = "${{ steps.meta.outputs.ldflags }}"
+          wails build -platform windows/amd64 -ldflags "$ldflags"
+          go build -ldflags "$ldflags" -o build\bin\dbbackup-cli.exe .\cmd\dbbackup-cli
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $zip = "dist\netivo-db-backup-$ver-windows-amd64.zip"
+          Compress-Archive -Path "build\bin\netivo-db-backup.exe", "build\bin\dbbackup-cli.exe" -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  netivo-db-backup-$ver-windows-amd64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
+          Write-Output "" | Out-File -FilePath "$zip.sha256" -Encoding ascii -Append
+
+      - name: Build & package (macOS universal)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          LDFLAGS="${{ steps.meta.outputs.ldflags }}"
+          wails build -platform darwin/universal -ldflags "${LDFLAGS}"
+          GOOS=darwin GOARCH=arm64 go build -ldflags "${LDFLAGS}" -o build/bin/dbbackup-cli-arm64 ./cmd/dbbackup-cli
+          GOOS=darwin GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o build/bin/dbbackup-cli-amd64 ./cmd/dbbackup-cli
+          lipo -create -output build/bin/dbbackup-cli build/bin/dbbackup-cli-arm64 build/bin/dbbackup-cli-amd64
+          chmod +x build/bin/dbbackup-cli
+          mkdir -p dist
+          PKG="netivo-db-backup-${VER}-macos-universal.zip"
+          (cd build/bin && ditto -c -k --keepParent "Netivo DB Backup.app" "../../dist/${PKG}" && zip -u "../../dist/${PKG}" dbbackup-cli)
+          (cd dist && shasum -a 256 "${PKG}" > "${PKG}.sha256")
+
+      - name: Build & package (Linux amd64)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          LDFLAGS="${{ steps.meta.outputs.ldflags }}"
+          wails build -platform linux/amd64 -tags webkit2_41 -ldflags "${LDFLAGS}"
+          go build -ldflags "${LDFLAGS}" -o build/bin/dbbackup-cli ./cmd/dbbackup-cli
+          mkdir -p dist/stage
+          cp build/bin/netivo-db-backup build/bin/dbbackup-cli dist/stage/
+          cp build/linux/netivo-db-backup.desktop dist/stage/
+          cp build/appicon.png dist/stage/netivo-db-backup.png
+          PKG="netivo-db-backup-${VER}-linux-amd64.tar.gz"
+          tar -czf "dist/${PKG}" -C dist/stage .
+          (cd dist && sha256sum "${PKG}" > "${PKG}.sha256")
+
+      - name: Upload packaged artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: netivo-db-backup-${{ matrix.name }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/*.sha256
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Combine SHA256 checksums
+        run: |
+          cd artifacts
+          cat *.sha256 > SHA256SUMS.txt
+          rm -f *.sha256
+          ls -la
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/*.zip
+            artifacts/*.tar.gz
+            artifacts/SHA256SUMS.txt

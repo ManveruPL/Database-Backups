@@ -12,7 +12,7 @@ Cross-platform desktop application and CLI for fast, verified MySQL/MariaDB back
 - **Backup size anomaly warnings**: configurable per-profile `%` threshold (default `20%`, `0` = disabled) comparing against recent verified backups (median baseline).
 - **Failure & warning notifications**: SMTP email (`starttls`/`tls`/`none`), Google Workspace Chat (`cardsV2`), and Slack (Block Kit) webhooks with encrypted credentials.
 - **Security by default**:
-  - Passwords encrypted at rest with **AES-256-GCM** using a master key stored in the OS Keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service) or Argon2id passphrase fallback (`NETIVO_VAULT_PASSPHRASE`).
+  - Passwords encrypted at rest with **AES-256-GCM** using a master key stored in the OS Keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service), a shared service key file (`vault.key`) when installed as a system service, or Argon2id passphrase fallback (`DATABASE_BACKUPS_VAULT_PASSPHRASE` / `NETIVO_VAULT_PASSPHRASE`).
   - Passwords are never passed in `argv` / process command lines (delivered via SSH `stdin` or `MYSQL_PWD` env var).
   - SSH host key verification via `~/.ssh/known_hosts` + **TOFU** fingerprint pinning (never `InsecureIgnoreHostKey`).
 - **Autonomous scheduling & storage safety**:
@@ -20,6 +20,39 @@ Cross-platform desktop application and CLI for fast, verified MySQL/MariaDB back
   - Cross-process per-profile lockfiles preventing overlapping GUI and CLI backups.
   - Unmounted-drive guard, free-space threshold warnings / optional hard-stop, and keep-last-`N` retention pruning strictly by stored `backup_runs.file_path`.
 - **Desktop UI + system tray + companion CLI**: both entrypoints share the exact same `internal/` Go engine and SQLite database.
+
+## Installation
+
+Pre-built installers are published on the [GitHub Releases](https://github.com/ManveruPL/Database-Backups/releases) page. Every installer gives you:
+
+1. **Desktop UI** with optional Desktop shortcut and launch-after-install option
+2. **`dbbackup-cli`** added to your system `PATH`
+3. **Background scheduler service** started automatically on boot so backups run even when the UI is closed
+
+### Windows (x64)
+Download `database-backups-<version>-windows-amd64-setup.exe` and run the NSIS wizard (requires Administrator).
+- **CLI in PATH**: adds install folder (default `C:\Program Files\Database Backups`) to Machine `PATH`.
+- **Service**: bundles [NSSM](https://nssm.cc) and registers `DatabaseBackups` (`SERVICE_AUTO_START`).
+- **Shared data & logs**: `%ProgramData%\DatabaseBackups\backups.db` and `%ProgramData%\DatabaseBackups\logs\`.
+
+### macOS (Universal — Apple Silicon & Intel)
+Download `database-backups-<version>-macos-universal.pkg` and run the macOS Installer wizard.
+- **CLI in PATH**: installs `/usr/local/bin/dbbackup-cli` and registers `/etc/paths.d/database-backups`.
+- **Service**: installs `com.manverupl.databasebackups.daemon` via `launchd`.
+- **Shared data & logs**: `/Library/Application Support/DatabaseBackups/backups.db` and `/Library/Logs/DatabaseBackups/`.
+- **Uninstall**: `sudo /usr/local/share/database-backups/uninstall.sh` (add `--purge` to delete data).
+
+### Linux (amd64)
+- **Debian / Ubuntu**: `sudo apt install ./database-backups-<version>_amd64.deb`
+- **Fedora / RHEL / openSUSE**: `sudo dnf install ./database-backups-<version>-1.x86_64.rpm`
+- **Any Linux distro (interactive installer)**:
+  ```sh
+  tar -xzf database-backups-<version>-linux-amd64.tar.gz
+  sudo ./install.sh
+  ```
+- **CLI in PATH**: `/usr/bin/dbbackup-cli` (`.deb`/`.rpm`) or `/usr/local/bin/dbbackup-cli` (tarball).
+- **Service**: `systemd` unit `database-backups.service` (`sudo systemctl status database-backups.service`).
+- **Shared data**: `/var/lib/database-backups/backups.db` (shared via the `database-backups` group; log out/in once after install if added to the group).
 
 ## CLI Usage
 
@@ -91,7 +124,7 @@ wails build
 
 GitHub Actions workflows live in [.github/workflows/ci.yml](.github/workflows/ci.yml) and [.github/workflows/release.yml](.github/workflows/release.yml).
 
-To build and publish release archives (`windows/amd64`, `darwin/universal`, `linux/amd64`) with `SHA256SUMS.txt`:
+To build and publish installers and portable archives for Windows (`.exe`/`.zip`), macOS (`.pkg`/`.zip`), and Linux (`.deb`/`.rpm`/`.tar.gz`) with `SHA256SUMS.txt`:
 
 ```sh
 git tag -a 0.1 -m "Database Backups 0.1"
@@ -100,4 +133,4 @@ git push origin 0.1
 
 ## License
 
-GNU General Public License v3.0 (GPL-3.0) — see [LICENSE](LICENSE).
+MIT License — see [LICENSE](LICENSE).

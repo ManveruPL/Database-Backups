@@ -74,25 +74,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev pkg-config
 
-      - name: Install Wails v2 CLI
-        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
-
-      - name: Build & package (Windows)
+      - name: Install NSIS (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $ver = "${{ steps.meta.outputs.version }}"
-          $ldflags = "${{ steps.meta.outputs.ldflags }}"
-          wails build -platform windows/amd64 -ldflags "$ldflags"
-          go build -ldflags "$ldflags" -o build\bin\dbbackup-cli.exe .\cmd\dbbackup-cli
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $zip = "dist\database-backups-$ver-windows-amd64.zip"
-          Compress-Archive -Path "build\bin\database-backups.exe", "build\bin\dbbackup-cli.exe" -DestinationPath $zip -Force
-          $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  database-backups-$ver-windows-amd64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
-          Write-Output "" | Out-File -FilePath "$zip.sha256" -Encoding ascii -Append
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path 'C:\Program Files (x86)\NSIS\makensis.exe')) {
+            choco install nsis -y --no-progress
+          }
 
-      - name: Build & package (macOS universal)
+      - name: Install Wails v2 CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@latest
+
+      - name: Install nfpm (Linux)
+        if: runner.os == 'Linux'
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+
+      - name: Build & package (Windows installer + zip)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          pwsh -File scripts/build-windows-installer.ps1 -Version "${{ steps.meta.outputs.version }}"
+
+      - name: Build & package (macOS universal pkg + zip)
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -103,12 +106,9 @@ jobs:
           GOOS=darwin GOARCH=amd64 go build -ldflags "${LDFLAGS}" -o build/bin/dbbackup-cli-amd64 ./cmd/dbbackup-cli
           lipo -create -output build/bin/dbbackup-cli build/bin/dbbackup-cli-arm64 build/bin/dbbackup-cli-amd64
           chmod +x build/bin/dbbackup-cli
-          mkdir -p dist
-          PKG="database-backups-${VER}-macos-universal.zip"
-          (cd build/bin && ditto -c -k --keepParent "Database Backups.app" "../../dist/${PKG}" && zip -u "../../dist/${PKG}" dbbackup-cli)
-          (cd dist && shasum -a 256 "${PKG}" > "${PKG}.sha256")
+          bash scripts/build-macos-pkg.sh "${VER}"
 
-      - name: Build & package (Linux amd64)
+      - name: Build & package (Linux deb + rpm + tarball)
         if: runner.os == 'Linux'
         shell: bash
         run: |
@@ -116,19 +116,17 @@ jobs:
           LDFLAGS="${{ steps.meta.outputs.ldflags }}"
           wails build -platform linux/amd64 -tags webkit2_41 -ldflags "${LDFLAGS}"
           go build -ldflags "${LDFLAGS}" -o build/bin/dbbackup-cli ./cmd/dbbackup-cli
-          mkdir -p dist/stage
-          cp build/bin/database-backups build/bin/dbbackup-cli dist/stage/
-          cp build/linux/database-backups.desktop dist/stage/
-          cp build/appicon.png dist/stage/database-backups.png
-          PKG="database-backups-${VER}-linux-amd64.tar.gz"
-          tar -czf "dist/${PKG}" -C dist/stage .
-          (cd dist && sha256sum "${PKG}" > "${PKG}.sha256")
+          bash scripts/build-linux-packages.sh "${VER}"
 
       - name: Upload packaged artifacts
         uses: actions/upload-artifact@v4
         with:
           name: database-backups-${{ matrix.name }}
           path: |
+            dist/*.exe
+            dist/*.pkg
+            dist/*.deb
+            dist/*.rpm
             dist/*.zip
             dist/*.tar.gz
             dist/*.sha256
@@ -157,7 +155,24 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: |
+            ## Downloads & Installers
+
+            Every installer includes the desktop UI (with optional Desktop shortcut and launch option), `dbbackup-cli` added to `PATH`, and the background scheduler service:
+
+            | Platform | Installer | Portable Archive | Background Service |
+            | --- | --- | --- | --- |
+            | **Windows (x64)** | `database-backups-*-windows-amd64-setup.exe` (NSIS wizard) | `database-backups-*-windows-amd64.zip` | NSSM (`DatabaseBackups`) |
+            | **macOS (Universal)** | `database-backups-*-macos-universal.pkg` (Installer wizard) | `database-backups-*-macos-universal.zip` | `launchd` (`com.manverupl.databasebackups.daemon`) |
+            | **Linux (Debian/Ubuntu)** | `database-backups-*_amd64.deb` | `database-backups-*-linux-amd64.tar.gz` (`install.sh`) | `systemd` (`database-backups.service`) |
+            | **Linux (Fedora/RHEL)** | `database-backups-*-1.x86_64.rpm` | `database-backups-*-linux-amd64.tar.gz` (`install.sh`) | `systemd` (`database-backups.service`) |
+
+            Verify downloads with `SHA256SUMS.txt`.
           files: |
+            artifacts/*.exe
+            artifacts/*.pkg
+            artifacts/*.deb
+            artifacts/*.rpm
             artifacts/*.zip
             artifacts/*.tar.gz
             artifacts/SHA256SUMS.txt

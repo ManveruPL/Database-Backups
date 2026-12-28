@@ -1,0 +1,407 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/netivo/db-backup/internal/backup"
+	"github.com/netivo/db-backup/internal/crypto"
+	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/storage"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	globalFlags := flag.NewFlagSet("dbbackup-cli", flag.ContinueOnError)
+	globalFlags.SetOutput(os.Stderr)
+	dbPathFlag := globalFlags.String("db", "", "Path to SQLite database file (defaults to OS app data location)")
+	if err := globalFlags.Parse(args); err != nil {
+		return 2
+	}
+
+	rest := globalFlags.Args()
+	if len(rest) == 0 || rest[0] == "help" || rest[0] == "-h" || rest[0] == "--help" {
+		printUsage()
+		if len(rest) == 0 {
+			return 2
+		}
+		return 0
+	}
+
+	cmd := rest[0]
+	cmdArgs := rest[1:]
+
+	store, err := openStore(*dbPathFlag)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	defer store.Close()
+
+	eng := backup.NewEngine(store)
+
+	switch cmd {
+	case "list":
+		return cmdList(ctx, store)
+	case "test":
+		return cmdTest(ctx, store, eng, cmdArgs)
+	case "run":
+		return cmdRun(ctx, store, eng, cmdArgs)
+	case "profile":
+		return cmdProfile(ctx, store, cmdArgs)
+	case "history":
+		return cmdHistory(ctx, store, cmdArgs)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", cmd)
+		printUsage()
+		return 2
+	}
+}
+
+func openStore(dbPath string) (*storage.Store, error) {
+	if dbPath == "" {
+		var err error
+		dbPath, err = storage.DefaultDBPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	saltPath := storage.DefaultSaltPath(dbPath)
+	vault, err := crypto.OpenDefaultVault(saltPath)
+	if err != nil {
+		return nil, err
+	}
+	return storage.Open(dbPath, vault)
+}
+
+func printUsage() {
+	fmt.Fprintln(os.Stderr, `Netivo DB Backup CLI
+
+Usage:
+  dbbackup-cli [--db <path>] <command> [options]
+
+Commands:
+  list                          List all configured backup profiles
+  test <profile>                Run categorized connection tests for a profile (ID or name)
+  run <profile> | --all         Execute backup for a profile (or all enabled profiles)
+  profile add [flags]           Add a new backup profile
+  profile delete <profile>      Delete a backup profile (ID or name)
+  history [profile] [--limit N] Show recent backup run history
+  help                          Show this help message`)
+}
+
+func cmdList(ctx context.Context, store *storage.Store) int {
+	profiles, err := store.ListProfiles(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if len(profiles) == 0 {
+		fmt.Println("No profiles configured.")
+		return 0
+	}
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tNAME\tMODE\tDATABASE\tENABLED\tDESTINATION")
+	for _, p := range profiles {
+		target := fmt.Sprintf("%s@%s:%d/%s", p.DBUser, p.DBHost, p.DBPort, p.DBName)
+		enabled := "yes"
+		if !p.Enabled {
+			enabled = "no"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", p.ID, p.Name, p.TransferMode, target, enabled, p.LocalDest)
+	}
+	_ = tw.Flush()
+	return 0
+}
+
+func cmdTest(ctx context.Context, store *storage.Store, eng *backup.Engine, args []string) int {
+	if len(args) != 1 {
+		fmt.Fprintln(os.Stderr, "usage: dbbackup-cli test <profile-id-or-name>")
+		return 2
+	}
+	p, err := store.GetProfileByIDOrName(ctx, args[0])
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: profile %q: %v\n", args[0], err)
+		return 1
+	}
+
+	res, err := eng.TestProfile(ctx, p.ID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+
+	fmt.Printf("Connection test for %q (%s):\n", p.Name, p.TransferMode)
+	for _, step := range res.Steps {
+		status := "PASS"
+		if !step.Passed {
+			status = "FAIL"
+		}
+		fmt.Printf("  [%s] %s: %s\n", status, step.Name, step.Message)
+		if step.Warning != "" {
+			fmt.Printf("  [WARN] %s: %s\n", step.Name, step.Warning)
+		}
+	}
+	if res.HostKeyFP != "" {
+		fmt.Printf("  Host Key FP: %s\n", res.HostKeyFP)
+	}
+	if res.Success {
+		return 0
+	}
+	return 1
+}
+
+func cmdRun(ctx context.Context, store *storage.Store, eng *backup.Engine, args []string) int {
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	all := fs.Bool("all", false, "Run all enabled profiles sequentially")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	var targets []models.Profile
+	if *all {
+		profiles, err := store.ListProfiles(ctx)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		for _, p := range profiles {
+			if p.Enabled {
+				targets = append(targets, p)
+			}
+		}
+		if len(targets) == 0 {
+			fmt.Println("No enabled profiles to run.")
+			return 0
+		}
+	} else {
+		if fs.NArg() != 1 {
+			fmt.Fprintln(os.Stderr, "usage: dbbackup-cli run <profile-id-or-name> | --all")
+			return 2
+		}
+		p, err := store.GetProfileByIDOrName(ctx, fs.Arg(0))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: profile %q: %v\n", fs.Arg(0), err)
+			return 1
+		}
+		targets = []models.Profile{*p}
+	}
+
+	exitCode := 0
+	for _, p := range targets {
+		fmt.Printf("Running backup for %q (%s)...\n", p.Name, p.TransferMode)
+		lastStage := ""
+		runRes, err := eng.RunBackup(ctx, p.ID, models.RunTriggerCLI, func(ev models.ProgressEvent) {
+			if ev.Stage != lastStage {
+				fmt.Printf("  [%s] %s\n", ev.Stage, ev.Message)
+				lastStage = ev.Stage
+				return
+			}
+			if ev.BytesWritten > 0 {
+				if ev.TotalBytes > 0 {
+					pct := float64(ev.BytesWritten) * 100 / float64(ev.TotalBytes)
+					fmt.Printf("  [%s] %s / %s (%.1f%%, %s/s)\n",
+						ev.Stage, formatBytes(ev.BytesWritten), formatBytes(ev.TotalBytes), pct, formatBytes(int64(ev.BytesPerSecond)))
+				} else {
+					fmt.Printf("  [%s] %s (%s/s)\n",
+						ev.Stage, formatBytes(ev.BytesWritten), formatBytes(int64(ev.BytesPerSecond)))
+				}
+			}
+		})
+		if err != nil {
+			status := "FAILED"
+			if runRes != nil && runRes.Status == models.RunStatusCancelled {
+				status = "CANCELLED"
+			}
+			fmt.Fprintf(os.Stderr, "  [%s] %s: %v\n", status, p.Name, err)
+			exitCode = 1
+			continue
+		}
+		fmt.Printf("  [OK] %s\n       Size: %s | Duration: %s | CRC/Trailer Verified: %v\n",
+			runRes.FilePath,
+			formatBytes(runRes.BytesWritten),
+			(time.Duration(runRes.DurationMs) * time.Millisecond).Round(time.Millisecond),
+			runRes.CRCVerified,
+		)
+	}
+	return exitCode
+}
+
+func cmdProfile(ctx context.Context, store *storage.Store, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: dbbackup-cli profile <add|delete> ...")
+		return 2
+	}
+	switch args[0] {
+	case "add":
+		return cmdProfileAdd(ctx, store, args[1:])
+	case "delete":
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "usage: dbbackup-cli profile delete <profile-id-or-name>")
+			return 2
+		}
+		p, err := store.GetProfileByIDOrName(ctx, args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: profile %q: %v\n", args[1], err)
+			return 1
+		}
+		if err := store.DeleteProfile(ctx, p.ID); err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+		fmt.Printf("Deleted profile %q (%s)\n", p.Name, p.ID)
+		return 0
+	default:
+		fmt.Fprintf(os.Stderr, "unknown profile subcommand: %s\n", args[0])
+		return 2
+	}
+}
+
+func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int {
+	def := models.NewDefaultProfile()
+	fs := flag.NewFlagSet("profile add", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	name := fs.String("name", "", "Profile display name (required)")
+	mode := fs.String("mode", def.TransferMode, "Transfer mode: ssh_stream, ssh_sftp, direct")
+	dbHost := fs.String("db-host", def.DBHost, "Database host")
+	dbPort := fs.Int("db-port", def.DBPort, "Database port")
+	dbName := fs.String("db-name", "", "Database name (required)")
+	dbUser := fs.String("db-user", "", "Database username (required)")
+	dbPass := fs.String("db-pass", "", "Database password")
+	sshHost := fs.String("ssh-host", "", "SSH host")
+	sshPort := fs.Int("ssh-port", def.SSHPort, "SSH port")
+	sshUser := fs.String("ssh-user", "", "SSH username")
+	sshAuth := fs.String("ssh-auth", def.SSHAuthType, "SSH auth type: password or key")
+	sshPass := fs.String("ssh-pass", "", "SSH password")
+	sshKey := fs.String("ssh-key", "", "Path to SSH private key")
+	sshKeyPass := fs.String("ssh-key-pass", "", "SSH private key passphrase")
+	sshRemoteTmp := fs.String("ssh-remote-tmp", "", "Optional remote temp directory for ssh_sftp")
+	dest := fs.String("dest", "", "Local destination directory (required)")
+	gzipLevel := fs.Int("gzip-level", def.GzipLevel, "Gzip compression level (1-9)")
+	routines := fs.Bool("routines", def.DumpRoutines, "Include --routines")
+	triggers := fs.Bool("triggers", def.DumpTriggers, "Include --triggers")
+	events := fs.Bool("events", def.DumpEvents, "Include --events")
+	cronExpr := fs.String("cron", "", "Optional cron schedule expression")
+	retention := fs.Int("retention", def.RetentionCount, "Keep last N successful backups (0 = keep all)")
+	timeout := fs.Int("timeout", def.TimeoutSeconds, "Backup timeout in seconds")
+
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	p := def
+	p.Name = *name
+	p.TransferMode = strings.TrimSpace(*mode)
+	p.DBHost = *dbHost
+	p.DBPort = *dbPort
+	p.DBName = *dbName
+	p.DBUser = *dbUser
+	p.SSHHost = *sshHost
+	p.SSHPort = *sshPort
+	p.SSHUser = *sshUser
+	p.SSHAuthType = strings.TrimSpace(*sshAuth)
+	p.SSHKeyPath = *sshKey
+	p.SSHRemoteTmp = *sshRemoteTmp
+	p.LocalDest = *dest
+	p.GzipLevel = *gzipLevel
+	p.DumpRoutines = *routines
+	p.DumpTriggers = *triggers
+	p.DumpEvents = *events
+	p.CronExpr = *cronExpr
+	p.RetentionCount = *retention
+	p.TimeoutSeconds = *timeout
+
+	secrets := models.ProfileSecrets{
+		DBPassword:       *dbPass,
+		SSHPassword:      *sshPass,
+		SSHKeyPassphrase: *sshKeyPass,
+	}
+
+	created, err := store.CreateProfile(ctx, &p, secrets)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	fmt.Printf("Created profile %q (id=%s, mode=%s)\n", created.Name, created.ID, created.TransferMode)
+	return 0
+}
+
+func cmdHistory(ctx context.Context, store *storage.Store, args []string) int {
+	fs := flag.NewFlagSet("history", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	limit := fs.Int("limit", 20, "Maximum number of runs to display")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	var runs []models.BackupRun
+	var err error
+	if fs.NArg() >= 1 {
+		p, pErr := store.GetProfileByIDOrName(ctx, fs.Arg(0))
+		if pErr != nil {
+			fmt.Fprintf(os.Stderr, "error: profile %q: %v\n", fs.Arg(0), pErr)
+			return 1
+		}
+		runs, err = store.ListRunsByProfile(ctx, p.ID, *limit)
+	} else {
+		runs, err = store.ListRecentRuns(ctx, *limit)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if len(runs) == 0 {
+		fmt.Println("No backup runs recorded.")
+		return 0
+	}
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "STARTED\tPROFILE\tSTATUS\tTRIGGER\tMODE\tSIZE\tCRC\tDURATION\tERROR")
+	for _, r := range runs {
+		crc := "no"
+		if r.CRCVerified {
+			crc = "yes"
+		}
+		errMsg := r.ErrorMessage
+		if len(errMsg) > 60 {
+			errMsg = errMsg[:57] + "..."
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.StartedAt, r.ProfileID, r.Status, r.Trigger, r.TransferMode,
+			formatBytes(r.BytesWritten), crc,
+			(time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond),
+			errMsg,
+		)
+	}
+	_ = tw.Flush()
+	return 0
+}
+
+func formatBytes(b int64) string {
+	const unit = 1024
+	if b < unit {
+		return fmt.Sprintf("%d B", b)
+	}
+	div, exp := int64(unit), 0
+	for n := b / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(b)/float64(div), "KMGTPE"[exp])
+}

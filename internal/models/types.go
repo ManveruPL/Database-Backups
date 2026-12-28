@@ -196,3 +196,57 @@ type BackupCompletedEvent struct {
 	Run       *BackupRun `json:"run,omitempty"`
 	Error     string     `json:"error,omitempty"`
 }
+
+// NotificationSettings configures failure notifications without exposing raw secrets.
+type NotificationSettings struct {
+	Enabled              bool   `json:"enabled"`
+	NotifyOnCancelled    bool   `json:"notifyOnCancelled"`
+	SMTPEnabled          bool   `json:"smtpEnabled"`
+	SMTPHost             string `json:"smtpHost"`
+	SMTPPort             int    `json:"smtpPort"`
+	SMTPSecurity         string `json:"smtpSecurity"` // "starttls", "tls", or "none"
+	SMTPUser             string `json:"smtpUser"`
+	HasSMTPPassword      bool   `json:"hasSmtpPassword"`
+	SMTPFrom             string `json:"smtpFrom"`
+	SMTPTo               string `json:"smtpTo"`
+	GoogleChatEnabled    bool   `json:"googleChatEnabled"`
+	HasGoogleChatWebhook bool   `json:"hasGoogleChatWebhook"`
+	SlackEnabled         bool   `json:"slackEnabled"`
+	HasSlackWebhook      bool   `json:"hasSlackWebhook"`
+}
+
+// DefaultNotificationSettings returns safe defaults for notification settings.
+func DefaultNotificationSettings() NotificationSettings {
+	return NotificationSettings{
+		SMTPPort:     587,
+		SMTPSecurity: "starttls",
+	}
+}
+
+// NotificationSecrets holds decrypted notification credentials strictly in memory.
+type NotificationSecrets struct {
+	SMTPPassword      string `json:"-"`
+	GoogleChatWebhook string `json:"-"`
+	SlackWebhook      string `json:"-"`
+}
+
+// NotificationSecretUpdates allows partial updates to notification secrets:
+// nil = keep existing, "" = clear, non-empty = encrypt and replace.
+type NotificationSecretUpdates struct {
+	SMTPPassword      *string `json:"smtpPassword,omitempty"`
+	GoogleChatWebhook *string `json:"googleChatWebhook,omitempty"`
+	SlackWebhook      *string `json:"slackWebhook,omitempty"`
+}
+
+// NotificationSaveRequest carries non-secret settings and optional secret updates.
+type NotificationSaveRequest struct {
+	Settings NotificationSettings      `json:"settings"`
+	Secrets  NotificationSecretUpdates `json:"secrets"`
+}
+
+// NotificationChannelResult reports delivery outcome for a single notification channel.
+type NotificationChannelResult struct {
+	Channel string `json:"channel"`
+	Success bool   `json:"success"`
+	Message string `json:"message"`
+}

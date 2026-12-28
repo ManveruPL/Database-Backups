@@ -252,6 +252,9 @@ func cmdRun(ctx context.Context, store *storage.Store, eng *backup.Engine, args 
 			(time.Duration(runRes.DurationMs) * time.Millisecond).Round(time.Millisecond),
 			runRes.CRCVerified,
 		)
+		if runRes.WarningMessage != "" {
+			fmt.Printf("  [WARN] %s\n", runRes.WarningMessage)
+		}
 	}
 	return exitCode
 }
@@ -314,6 +317,7 @@ func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int
 	cronExpr := fs.String("cron", "", "Optional cron schedule expression")
 	runMissed := fs.Bool("run-missed", def.RunMissedOnStartup, "Run overdue scheduled backup on startup/wake")
 	retention := fs.Int("retention", def.RetentionCount, "Keep last N successful backups (0 = keep all)")
+	sizeWarnPct := fs.Int("size-warn-pct", def.SizeChangeWarnPercent, "Warn on ±% size change vs recent backups (0 = disabled)")
 	timeout := fs.Int("timeout", def.TimeoutSeconds, "Backup timeout in seconds")
 
 	if err := fs.Parse(args); err != nil {
@@ -345,6 +349,7 @@ func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int
 	p.CronExpr = *cronExpr
 	p.RunMissedOnStartup = *runMissed
 	p.RetentionCount = *retention
+	p.SizeChangeWarnPercent = *sizeWarnPct
 	p.TimeoutSeconds = *timeout
 
 	secrets := models.ProfileSecrets{
@@ -392,21 +397,24 @@ func cmdHistory(ctx context.Context, store *storage.Store, args []string) int {
 	}
 
 	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "STARTED\tPROFILE\tSTATUS\tTRIGGER\tMODE\tSIZE\tCRC\tDURATION\tERROR")
+	fmt.Fprintln(tw, "STARTED\tPROFILE\tSTATUS\tTRIGGER\tMODE\tSIZE\tCRC\tDURATION\tNOTES")
 	for _, r := range runs {
 		crc := "no"
 		if r.CRCVerified {
 			crc = "yes"
 		}
-		errMsg := r.ErrorMessage
-		if len(errMsg) > 60 {
-			errMsg = errMsg[:57] + "..."
+		notes := r.ErrorMessage
+		if notes == "" && r.WarningMessage != "" {
+			notes = "[WARN] " + r.WarningMessage
+		}
+		if len(notes) > 60 {
+			notes = notes[:57] + "..."
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			r.StartedAt, r.ProfileID, r.Status, r.Trigger, r.TransferMode,
 			formatBytes(r.BytesWritten), crc,
 			(time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond),
-			errMsg,
+			notes,
 		)
 	}
 	_ = tw.Flush()

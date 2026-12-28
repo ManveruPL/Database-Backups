@@ -68,6 +68,15 @@ func TestMain(m *testing.M) {
 			}
 			_, _ = os.Stdout.WriteString(testUTF8Payload)
 			os.Exit(0)
+		case "large":
+			var buf bytes.Buffer
+			buf.WriteString("-- MySQL dump 10.13\n")
+			for i := 0; i < 200; i++ {
+				fmt.Fprintf(&buf, "INSERT INTO wp_posts VALUES (%d, 'unique-row-%06d-salt-%d');\n", i, i, i*7919)
+			}
+			buf.WriteString("-- Dump completed on 2026-12-28 21:30:00\n")
+			_, _ = os.Stdout.Write(buf.Bytes())
+			os.Exit(0)
 		case "fail":
 			fmt.Fprintln(os.Stderr, "mysqldump: Got error: 1045: Access denied")
 			os.Exit(2)
@@ -510,5 +519,99 @@ func TestEngineFailureNotificationWebhook(t *testing.T) {
 	summary, _ := received["text"].(string)
 	if !strings.Contains(summary, "Alert Site") || !strings.Contains(summary, "Access denied") {
 		t.Fatalf("expected failure notification with profile name and error, got: %#v", received)
+	}
+}
+
+func TestEngineSizeAnomalyWarningAndNotification(t *testing.T) {
+	ctx := context.Background()
+	eng, store := newTestEngine(t)
+
+	var alertPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&alertPayload)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	eng.SetNotifier(notify.NewTestDispatcher(store, srv.Client()))
+	hookURL := srv.URL
+	_, err := store.SaveNotificationSettings(ctx, models.NotificationSettings{
+		Enabled:          true,
+		NotifyOnWarnings: true,
+		SlackEnabled:     true,
+	}, models.NotificationSecretUpdates{
+		SlackWebhook: &hookURL,
+	})
+	if err != nil {
+		t.Fatalf("SaveNotificationSettings: %v", err)
+	}
+
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	settings := models.DefaultAppSettings()
+	settings.MysqldumpPath = testExe
+	_ = store.SaveAppSettings(ctx, settings)
+
+	p := models.NewDefaultProfile()
+	p.Name = "Size Check Site"
+	p.TransferMode = models.TransferModeDirect
+	p.DBName = "wp_size"
+	p.DBUser = "wp_user"
+	p.LocalDest = t.TempDir()
+	p.SizeChangeWarnPercent = 20
+	created, err := store.CreateProfile(ctx, &p, models.ProfileSecrets{DBPassword: "s3cr3t!'$"})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
+	t.Setenv("HELPER_DUMP_MODE", "ok")
+
+	// Run 1 establishes baseline -> no warning.
+	r1, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil)
+	if err != nil {
+		t.Fatalf("run 1 failed: %v", err)
+	}
+	if r1.WarningMessage != "" || alertPayload != nil {
+		t.Fatalf("unexpected warning on baseline run: warn=%q alert=%v", r1.WarningMessage, alertPayload)
+	}
+
+	// Run 2 jumps massively in size -> success + warning + webhook alert.
+	t.Setenv("HELPER_DUMP_MODE", "large")
+	sawWarnEvent := false
+	r2, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, func(ev models.ProgressEvent) {
+		if ev.Stage == "warning" && strings.Contains(ev.Message, "Backup size grew") {
+			sawWarnEvent = true
+		}
+	})
+	if err != nil {
+		t.Fatalf("run 2 failed: %v", err)
+	}
+	if r2.Status != models.RunStatusSuccess || !r2.CRCVerified {
+		t.Fatalf("expected verified success even with warning: %+v", r2)
+	}
+	if !strings.Contains(r2.WarningMessage, "Backup size grew") || !sawWarnEvent {
+		t.Fatalf("expected size anomaly warning & event, got warn=%q sawEvent=%v", r2.WarningMessage, sawWarnEvent)
+	}
+	summary, _ := alertPayload["text"].(string)
+	if !strings.Contains(summary, "Size Check Site") || !strings.Contains(summary, "warning") {
+		t.Fatalf("expected warning webhook alert, got: %#v", alertPayload)
+	}
+
+	// Run 3 with SizeChangeWarnPercent=0 disables warning.
+	alertPayload = nil
+	created.SizeChangeWarnPercent = 0
+	if _, err := store.UpdateProfile(ctx, created, models.SecretUpdates{}); err != nil {
+		t.Fatalf("UpdateProfile disable: %v", err)
+	}
+	t.Setenv("HELPER_DUMP_MODE", "ok")
+	r3, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil)
+	if err != nil {
+		t.Fatalf("run 3 failed: %v", err)
+	}
+	if r3.WarningMessage != "" || alertPayload != nil {
+		t.Fatalf("expected no warning when threshold=0, got warn=%q alert=%v", r3.WarningMessage, alertPayload)
 	}
 }

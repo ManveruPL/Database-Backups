@@ -282,4 +282,16 @@ func TestDispatcherSwitchesAndIsolation(t *testing.T) {
 	if res[1].Channel != "slack" || !res[1].Success {
 		t.Fatalf("expected slack success, got %+v", res[1])
 	}
+
+	// Warning event honors NotifyOnWarnings flag.
+	cfg.NotifyOnWarnings = false
+	_, _ = store.SaveNotificationSettings(ctx, cfg, models.NotificationSecretUpdates{})
+	if res := disp.NotifyFailure(ctx, FailureEvent{ProfileName: "P1", Status: "warning", ErrorMessage: "size drop"}); len(res) != 0 {
+		t.Fatalf("expected warning suppressed when NotifyOnWarnings=false, got %+v", res)
+	}
+	cfg.NotifyOnWarnings = true
+	_, _ = store.SaveNotificationSettings(ctx, cfg, models.NotificationSecretUpdates{})
+	if res := disp.NotifyFailure(ctx, FailureEvent{ProfileName: "P1", Status: "warning", ErrorMessage: "size drop"}); len(res) != 2 {
+		t.Fatalf("expected warning delivered when NotifyOnWarnings=true, got %+v", res)
+	}
 }

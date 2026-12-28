@@ -63,6 +63,9 @@ func (d *Dispatcher) NotifyFailure(ctx context.Context, ev FailureEvent) []model
 	if ev.Status == models.RunStatusCancelled && !cfg.NotifyOnCancelled && !ev.IsTest {
 		return nil
 	}
+	if ev.Status == "warning" && !cfg.NotifyOnWarnings && !ev.IsTest {
+		return nil
+	}
 	sec, err := d.store.GetNotificationSecrets(ctx)
 	if err != nil {
 		return []models.NotificationChannelResult{{

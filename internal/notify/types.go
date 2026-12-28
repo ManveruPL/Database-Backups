@@ -28,8 +28,11 @@ func (e FailureEvent) title() string {
 		return fmt.Sprintf("[Netivo DB Backup] Test notification — %s", e.ProfileName)
 	}
 	label := "Backup failed"
-	if e.Status == "cancelled" {
+	switch e.Status {
+	case "cancelled":
 		label = "Backup cancelled"
+	case "warning":
+		label = "Backup warning"
 	}
 	return fmt.Sprintf("[Netivo DB Backup] %s: %s", label, e.ProfileName)
 }
@@ -39,8 +42,11 @@ func (e FailureEvent) shortSummary() string {
 		return fmt.Sprintf("Test notification from Netivo DB Backup on %s.", e.displayHost())
 	}
 	label := "failed"
-	if e.Status == "cancelled" {
+	switch e.Status {
+	case "cancelled":
 		label = "was cancelled"
+	case "warning":
+		label = "completed with warning"
 	}
 	return fmt.Sprintf("Backup for %q (%s) %s: %s", e.ProfileName, e.DBTarget, label, e.displayError())
 }

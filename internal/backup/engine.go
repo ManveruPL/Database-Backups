@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -241,8 +242,35 @@ func (e *Engine) RunBackup(
 	}
 	cleanupPart = false
 
+	var warnings []string
+	if lowDiskWarning != "" {
+		warnings = append(warnings, lowDiskWarning)
+	}
+	var anomaly *SizeAnomaly
+	if p.SizeChangeWarnPercent > 0 {
+		if prevRuns, prevErr := e.store.ListRecentSuccessfulRuns(ctx, p.ID, runRec.ID, 5); prevErr == nil && len(prevRuns) > 0 {
+			prevSizes := make([]int64, 0, len(prevRuns))
+			for _, pr := range prevRuns {
+				prevSizes = append(prevSizes, pr.BytesWritten)
+			}
+			if a := CheckSizeAnomaly(verifyRes.CompressedBytes, prevSizes, p.SizeChangeWarnPercent); a != nil {
+				anomaly = a
+				warnings = append(warnings, a.Message)
+				emit("warning", verifyRes.CompressedBytes, verifyRes.CompressedBytes, 0, a.Message)
+			}
+		}
+	}
+	if len(warnings) > 0 {
+		runRec.WarningMessage = strings.Join(warnings, "; ")
+	}
+
 	emit("done", verifyRes.CompressedBytes, verifyRes.CompressedBytes, 0, "Backup completed and verified")
 	savedRun, _ := finish(models.RunStatusSuccess, true, finalPath, verifyRes.CompressedBytes, nil)
+
+	if anomaly != nil {
+		end := time.Now().UTC()
+		notifyFailure("warning", end.Sub(startTime), errors.New(anomaly.Message), emit)
+	}
 
 	if p.RetentionCount > 0 {
 		pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 30*time.Second)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/notify"
 	"github.com/netivo/db-backup/internal/retention"
 	"github.com/netivo/db-backup/internal/storage"
 )
@@ -22,6 +23,7 @@ type Engine struct {
 	store          *storage.Store
 	knownHostsPath string
 	lockDir        string
+	notifier       *notify.Dispatcher
 }
 
 // NewEngine creates a backup Engine backed by store.
@@ -30,7 +32,13 @@ func NewEngine(store *storage.Store) *Engine {
 		store:          store,
 		knownHostsPath: DefaultKnownHostsPath(),
 		lockDir:        store.LockDir(),
+		notifier:       notify.NewDispatcher(store),
 	}
+}
+
+// SetNotifier overrides the failure notification dispatcher (useful for tests).
+func (e *Engine) SetNotifier(d *notify.Dispatcher) {
+	e.notifier = d
 }
 
 // SetKnownHostsPath overrides the OpenSSH known_hosts path (useful for tests).
@@ -76,15 +84,44 @@ func (e *Engine) RunBackup(
 	}
 	defer func() { _ = lock.Release() }()
 
+	notifyFailure := func(status string, dur time.Duration, runErr error, emitFn func(string, int64, int64, float64, string)) {
+		if e.notifier == nil || runErr == nil {
+			return
+		}
+		nCtx, nCancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer nCancel()
+		ev := notify.FailureEvent{
+			ProfileID:    p.ID,
+			ProfileName:  p.Name,
+			DBTarget:     fmt.Sprintf("%s@%s:%d/%s", p.DBUser, p.DBHost, p.DBPort, p.DBName),
+			TransferMode: p.TransferMode,
+			Trigger:      trigger,
+			Status:       status,
+			ErrorMessage: runErr.Error(),
+			Duration:     dur,
+			OccurredAt:   time.Now().UTC(),
+		}
+		results := e.notifier.NotifyFailure(nCtx, ev)
+		if emitFn != nil {
+			for _, res := range results {
+				if !res.Success {
+					emitFn("warning", 0, 0, 0, fmt.Sprintf("Notification (%s) failed: %s", res.Channel, res.Message))
+				}
+			}
+		}
+	}
+
 	var lowDiskWarning string
 	if _, err := retention.CheckDiskSpace(p.LocalDest, settings.MinFreeDiskGB); err != nil {
 		var lowErr *retention.InsufficientDiskSpaceError
 		if errors.As(err, &lowErr) {
 			if settings.HardStopOnLowDisk {
+				notifyFailure(models.RunStatusFailed, 0, err, nil)
 				return nil, err
 			}
 			lowDiskWarning = err.Error()
 		} else {
+			notifyFailure(models.RunStatusFailed, 0, err, nil)
 			return nil, err
 		}
 	}
@@ -178,6 +215,9 @@ func (e *Engine) RunBackup(
 		saveCtx, saveCancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer saveCancel()
 		_ = e.store.UpdateRun(saveCtx, runRec)
+		if status == models.RunStatusFailed || status == models.RunStatusCancelled {
+			notifyFailure(status, end.Sub(startTime), runErr, emit)
+		}
 		return runRec, runErr
 	}
 

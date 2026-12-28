@@ -5,10 +5,13 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +21,7 @@ import (
 	"github.com/klauspost/compress/gzip"
 	"github.com/netivo/db-backup/internal/crypto"
 	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/notify"
 	"github.com/netivo/db-backup/internal/retention"
 	"github.com/netivo/db-backup/internal/storage"
 	"golang.org/x/crypto/ssh"
@@ -451,5 +455,60 @@ func TestEngineLockDiskStopAndAutoPrune(t *testing.T) {
 	gotR1, _ := store.GetRun(ctx, r1.ID)
 	if gotR1.PrunedAt == "" {
 		t.Fatal("expected pruned_at to be recorded for r1")
+	}
+}
+
+func TestEngineFailureNotificationWebhook(t *testing.T) {
+	ctx := context.Background()
+	eng, store := newTestEngine(t)
+
+	var received map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&received)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	eng.SetNotifier(notify.NewTestDispatcher(store, srv.Client()))
+
+	hookURL := srv.URL
+	_, err := store.SaveNotificationSettings(ctx, models.NotificationSettings{
+		Enabled:      true,
+		SlackEnabled: true,
+	}, models.NotificationSecretUpdates{
+		SlackWebhook: &hookURL,
+	})
+	if err != nil {
+		t.Fatalf("SaveNotificationSettings: %v", err)
+	}
+
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	settings := models.DefaultAppSettings()
+	settings.MysqldumpPath = testExe
+	_ = store.SaveAppSettings(ctx, settings)
+
+	p := models.NewDefaultProfile()
+	p.Name = "Alert Site"
+	p.TransferMode = models.TransferModeDirect
+	p.DBName = "wp_alert"
+	p.DBUser = "wp_user"
+	p.LocalDest = t.TempDir()
+	created, err := store.CreateProfile(ctx, &p, models.ProfileSecrets{DBPassword: "pw"})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
+	t.Setenv("HELPER_DUMP_MODE", "fail")
+
+	if _, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil); err == nil {
+		t.Fatal("expected backup failure")
+	}
+	summary, _ := received["text"].(string)
+	if !strings.Contains(summary, "Alert Site") || !strings.Contains(summary, "Access denied") {
+		t.Fatalf("expected failure notification with profile name and error, got: %#v", received)
 	}
 }

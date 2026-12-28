@@ -14,6 +14,7 @@ import (
 	"github.com/netivo/db-backup/internal/backup"
 	"github.com/netivo/db-backup/internal/crypto"
 	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/notify"
 	"github.com/netivo/db-backup/internal/scheduler"
 	"github.com/netivo/db-backup/internal/storage"
 	"github.com/netivo/db-backup/internal/version"
@@ -72,6 +73,8 @@ func run(args []string) int {
 		return cmdHistory(ctx, store, cmdArgs)
 	case "daemon":
 		return cmdDaemon(ctx, store, eng, cmdArgs)
+	case "notify":
+		return cmdNotify(ctx, store, cmdArgs)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", cmd)
 		printUsage()
@@ -109,6 +112,7 @@ Commands:
   profile delete <profile>      Delete a backup profile (ID or name)
   history [profile] [--limit N] Show recent backup run history
   daemon [flags]                Run headless cron scheduler daemon
+  notify test [--channel ...]   Send a test alert to configured notification channel(s)
   version                       Show version and build metadata
   help                          Show this help message`)
 }
@@ -477,6 +481,45 @@ func cmdDaemon(ctx context.Context, store *storage.Store, eng *backup.Engine, ar
 			}
 		}
 	}
+}
+
+func cmdNotify(ctx context.Context, store *storage.Store, args []string) int {
+	if len(args) == 0 || args[0] != "test" {
+		fmt.Fprintln(os.Stderr, "usage: dbbackup-cli notify test [--channel all|smtp|google_chat|slack]")
+		return 2
+	}
+	fs := flag.NewFlagSet("notify test", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	channel := fs.String("channel", "all", "Channel to test: all, smtp, google_chat, or slack")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+
+	cfg, err := store.GetNotificationSettings(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	sec, err := store.GetNotificationSecrets(ctx)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	results := notify.NewDispatcher(store).SendTest(ctx, cfg, sec, *channel)
+	if len(results) == 0 {
+		fmt.Println("No matching notification channels are enabled.")
+		return 1
+	}
+	exitCode := 0
+	for _, r := range results {
+		status := "PASS"
+		if !r.Success {
+			status = "FAIL"
+			exitCode = 1
+		}
+		fmt.Printf("  [%s] %s: %s\n", status, r.Channel, r.Message)
+	}
+	return exitCode
 }
 
 func formatBytes(b int64) string {

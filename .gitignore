@@ -1,5 +1,6 @@
 *.exe
 /dbbackup-cli
+/database-backups
 *.part
 *.sql.gz
 *.db

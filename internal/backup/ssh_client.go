@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/netivo/db-backup/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/models"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )

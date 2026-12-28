@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/netivo/db-backup/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/models"
 )
 
 func categorizeSSHError(err error) string {

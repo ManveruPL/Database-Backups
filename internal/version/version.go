@@ -7,7 +7,7 @@ import (
 
 // Build-time variables overridden via -ldflags.
 var (
-	Version   = "2.0.0-dev"
+	Version   = "0.1"
 	Commit    = "none"
 	BuildDate = "unknown"
 )
@@ -37,6 +37,6 @@ func Get() Info {
 // String formats version metadata as a single human-readable line.
 func String() string {
 	i := Get()
-	return fmt.Sprintf("netivo-db-backup %s (commit=%s, built=%s, %s, %s/%s)",
+	return fmt.Sprintf("database-backups %s (commit=%s, built=%s, %s, %s/%s)",
 		i.Version, i.Commit, i.BuildDate, i.GoVersion, i.OS, i.Arch)
 }

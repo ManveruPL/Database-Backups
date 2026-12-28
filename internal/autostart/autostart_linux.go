@@ -15,14 +15,14 @@ func desktopEntryPath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("autostart: resolve config dir: %w", err)
 	}
-	return filepath.Join(cfg, "autostart", "netivo-db-backup.desktop"), nil
+	return filepath.Join(cfg, "autostart", "database-backups.desktop"), nil
 }
 
 func buildDesktopEntry(exePath string) string {
 	escaped := strings.ReplaceAll(exePath, `"`, `\"`)
 	return fmt.Sprintf(`[Desktop Entry]
 Type=Application
-Name=Netivo DB Backup
+Name=Database Backups
 Exec="%s" --minimized
 Terminal=false
 X-GNOME-Autostart-enabled=true

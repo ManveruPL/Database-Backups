@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/netivo/db-backup/internal/crypto"
-	"github.com/netivo/db-backup/internal/models"
-	"github.com/netivo/db-backup/internal/storage"
+	"github.com/ManveruPL/Database-Backups/internal/crypto"
+	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/storage"
 )
 
 func openSchedulerTestStore(t *testing.T) *storage.Store {

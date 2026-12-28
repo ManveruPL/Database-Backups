@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/netivo/db-backup/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/models"
 )
 
 // DumpCapabilities captures detected mysqldump/mariadb-dump client capabilities.

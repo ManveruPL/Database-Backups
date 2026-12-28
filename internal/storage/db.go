@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/netivo/db-backup/internal/crypto"
+	"github.com/ManveruPL/Database-Backups/internal/crypto"
 	_ "modernc.org/sqlite"
 )
 
@@ -36,19 +36,19 @@ func DefaultDBPath() (string, error) {
 				return "", fmt.Errorf("storage: resolve LOCALAPPDATA: %w", err)
 			}
 		}
-		return filepath.Join(base, "NetivoBackup", "netivo.db"), nil
+		return filepath.Join(base, "DatabaseBackups", "backups.db"), nil
 	case "darwin":
 		cfg, err := os.UserConfigDir()
 		if err != nil {
 			return "", fmt.Errorf("storage: resolve config dir: %w", err)
 		}
-		return filepath.Join(cfg, "NetivoBackup", "netivo.db"), nil
+		return filepath.Join(cfg, "DatabaseBackups", "backups.db"), nil
 	default:
 		cfg, err := os.UserConfigDir()
 		if err != nil {
 			return "", fmt.Errorf("storage: resolve config dir: %w", err)
 		}
-		return filepath.Join(cfg, "netivo-backup", "netivo.db"), nil
+		return filepath.Join(cfg, "database-backups", "backups.db"), nil
 	}
 }
 

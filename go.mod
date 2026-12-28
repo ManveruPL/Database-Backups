@@ -1,4 +1,4 @@
-module github.com/netivo/db-backup
+module github.com/ManveruPL/Database-Backups
 
 go 1.27.5
 

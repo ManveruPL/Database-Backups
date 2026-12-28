@@ -6,8 +6,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/netivo/db-backup/internal/models"
-	"github.com/netivo/db-backup/internal/storage"
+	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/storage"
 )
 
 // PruneResult summarizes a retention pruning pass.

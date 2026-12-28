@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/gzip"
-	"github.com/netivo/db-backup/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/models"
 )
 
 // FindLocalDumpBinary resolves mysqldump / mariadb-dump using configuredPath or system PATH.

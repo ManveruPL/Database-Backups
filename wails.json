@@ -1,21 +1,21 @@
 {
   "$schema": "https://wails.io/schemas/config.v2.json",
-  "name": "Netivo DB Backup",
-  "outputfilename": "netivo-db-backup",
+  "name": "Database Backups",
+  "outputfilename": "database-backups",
   "frontend:install": "npm install",
   "frontend:build": "npm run build",
   "frontend:dev:watcher": "npm run dev",
   "frontend:dev:serverUrl": "auto",
   "wailsjsdir": "./frontend/src",
   "author": {
-    "name": "Netivo",
-    "email": "support@netivo.local"
+    "name": "Michał Świątek",
+    "email": "michau.swiatek@gmail.com"
   },
   "info": {
-    "companyName": "Netivo",
-    "productName": "Netivo DB Backup",
-    "productVersion": "2.0.0",
-    "copyright": "Copyright © 2026 Netivo",
+    "companyName": "ManveruPL",
+    "productName": "Database Backups",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright © 2026 Michał Świątek",
     "comments": "Cross-platform verified MySQL/MariaDB backup utility"
   }
 }

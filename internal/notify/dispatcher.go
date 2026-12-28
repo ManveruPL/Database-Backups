@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/netivo/db-backup/internal/models"
-	"github.com/netivo/db-backup/internal/storage"
+	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/storage"
 )
 
 const defaultHTTPTimeout = 15 * time.Second
@@ -97,7 +97,7 @@ func (d *Dispatcher) SendTest(
 		TransferMode: models.TransferModeSSHStream,
 		Trigger:      models.RunTriggerManual,
 		Status:       models.RunStatusFailed,
-		ErrorMessage: "This is a test alert from Netivo DB Backup. No action is required.",
+		ErrorMessage: "This is a test alert from Database Backups. No action is required.",
 		Duration:     4200 * time.Millisecond,
 		OccurredAt:   time.Now().UTC(),
 		Hostname:     currentHostname(),

@@ -17,7 +17,7 @@ import (
 
 const (
 	// KeyringService is the OS keyring service identifier.
-	KeyringService = "NetivoDBBackup"
+	KeyringService = "DatabaseBackups"
 	// KeyringUser is the OS keyring account identifier for the master key.
 	KeyringUser = "master-key"
 	// KeySize is the AES-256 master key length in bytes.

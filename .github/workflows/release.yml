@@ -4,10 +4,11 @@ on:
   push:
     tags:
       - 'v*'
+      - '[0-9]*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version override (e.g. 2.0.0)'
+        description: 'Version override (e.g. 0.1)'
         required: false
         type: string
 
@@ -42,17 +43,17 @@ jobs:
         run: |
           if [ -n "${{ inputs.version }}" ]; then
             VER="${{ inputs.version }}"
-          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
-            VER="2.0.0-dev"
+            VER="0.1-dev"
           fi
           SHA="$(git rev-parse --short HEAD)"
           DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
           echo "commit=${SHA}" >> "$GITHUB_OUTPUT"
           echo "date=${DATE}" >> "$GITHUB_OUTPUT"
-          echo "ldflags=-s -w -X github.com/netivo/db-backup/internal/version.Version=${VER} -X github.com/netivo/db-backup/internal/version.Commit=${SHA} -X github.com/netivo/db-backup/internal/version.BuildDate=${DATE}" >> "$GITHUB_OUTPUT"
+          echo "ldflags=-s -w -X github.com/ManveruPL/Database-Backups/internal/version.Version=${VER} -X github.com/ManveruPL/Database-Backups/internal/version.Commit=${SHA} -X github.com/ManveruPL/Database-Backups/internal/version.BuildDate=${DATE}" >> "$GITHUB_OUTPUT"
 
       - name: Setup Go
         uses: actions/setup-go@v5
@@ -85,10 +86,10 @@ jobs:
           wails build -platform windows/amd64 -ldflags "$ldflags"
           go build -ldflags "$ldflags" -o build\bin\dbbackup-cli.exe .\cmd\dbbackup-cli
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $zip = "dist\netivo-db-backup-$ver-windows-amd64.zip"
-          Compress-Archive -Path "build\bin\netivo-db-backup.exe", "build\bin\dbbackup-cli.exe" -DestinationPath $zip -Force
+          $zip = "dist\database-backups-$ver-windows-amd64.zip"
+          Compress-Archive -Path "build\bin\database-backups.exe", "build\bin\dbbackup-cli.exe" -DestinationPath $zip -Force
           $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  netivo-db-backup-$ver-windows-amd64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
+          "$hash  database-backups-$ver-windows-amd64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
           Write-Output "" | Out-File -FilePath "$zip.sha256" -Encoding ascii -Append
 
       - name: Build & package (macOS universal)
@@ -103,8 +104,8 @@ jobs:
           lipo -create -output build/bin/dbbackup-cli build/bin/dbbackup-cli-arm64 build/bin/dbbackup-cli-amd64
           chmod +x build/bin/dbbackup-cli
           mkdir -p dist
-          PKG="netivo-db-backup-${VER}-macos-universal.zip"
-          (cd build/bin && ditto -c -k --keepParent "Netivo DB Backup.app" "../../dist/${PKG}" && zip -u "../../dist/${PKG}" dbbackup-cli)
+          PKG="database-backups-${VER}-macos-universal.zip"
+          (cd build/bin && ditto -c -k --keepParent "Database Backups.app" "../../dist/${PKG}" && zip -u "../../dist/${PKG}" dbbackup-cli)
           (cd dist && shasum -a 256 "${PKG}" > "${PKG}.sha256")
 
       - name: Build & package (Linux amd64)
@@ -116,17 +117,17 @@ jobs:
           wails build -platform linux/amd64 -tags webkit2_41 -ldflags "${LDFLAGS}"
           go build -ldflags "${LDFLAGS}" -o build/bin/dbbackup-cli ./cmd/dbbackup-cli
           mkdir -p dist/stage
-          cp build/bin/netivo-db-backup build/bin/dbbackup-cli dist/stage/
-          cp build/linux/netivo-db-backup.desktop dist/stage/
-          cp build/appicon.png dist/stage/netivo-db-backup.png
-          PKG="netivo-db-backup-${VER}-linux-amd64.tar.gz"
+          cp build/bin/database-backups build/bin/dbbackup-cli dist/stage/
+          cp build/linux/database-backups.desktop dist/stage/
+          cp build/appicon.png dist/stage/database-backups.png
+          PKG="database-backups-${VER}-linux-amd64.tar.gz"
           tar -czf "dist/${PKG}" -C dist/stage .
           (cd dist && sha256sum "${PKG}" > "${PKG}.sha256")
 
       - name: Upload packaged artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: netivo-db-backup-${{ matrix.name }}
+          name: database-backups-${{ matrix.name }}
           path: |
             dist/*.zip
             dist/*.tar.gz
@@ -135,7 +136,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
 
     steps:

@@ -1,4 +1,4 @@
-# Netivo DB Backup (v2)
+# Database Backups
 
 Cross-platform desktop application and CLI for fast, verified MySQL/MariaDB backups (ideal for WordPress sites), built with **Go + Wails v2 + React**.
 
@@ -9,6 +9,8 @@ Cross-platform desktop application and CLI for fast, verified MySQL/MariaDB back
   - **SSH Dump + SFTP (fallback)**: remote compressed `.sql.gz` downloaded over SFTP on the same SSH connection, with guaranteed temp file cleanup.
   - **Direct MySQL**: local `mysqldump`/`mariadb-dump` piped straight into Go's gzip writer.
 - **Two-part integrity verification**: every `.part` file must pass gzip CRC32/ISIZE validation, be non-empty, **and** end with MySQL/MariaDB's `-- Dump completed on ` trailer before being atomically renamed to `.sql.gz`.
+- **Backup size anomaly warnings**: configurable per-profile `%` threshold (default `20%`, `0` = disabled) comparing against recent verified backups (median baseline).
+- **Failure & warning notifications**: SMTP email (`starttls`/`tls`/`none`), Google Workspace Chat (`cardsV2`), and Slack (Block Kit) webhooks with encrypted credentials.
 - **Security by default**:
   - Passwords encrypted at rest with **AES-256-GCM** using a master key stored in the OS Keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service) or Argon2id passphrase fallback (`NETIVO_VAULT_PASSPHRASE`).
   - Passwords are never passed in `argv` / process command lines (delivered via SSH `stdin` or `MYSQL_PWD` env var).
@@ -30,7 +32,8 @@ dbbackup-cli profile add \
   --ssh-host example.com --ssh-user backup --ssh-auth key --ssh-key ~/.ssh/id_ed25519 \
   --dest "D:\Backups" \
   --cron "0 3 * * *" \
-  --retention 14
+  --retention 14 \
+  --size-warn-pct 20
 
 # Inspect profiles, test connections, run backups, view history
 dbbackup-cli list
@@ -38,6 +41,9 @@ dbbackup-cli test "Production WP"
 dbbackup-cli run "Production WP"
 dbbackup-cli run --all
 dbbackup-cli history "Production WP" --limit 20
+
+# Test notification channels
+dbbackup-cli notify test --channel all
 
 # Headless scheduler daemon (optional, instead of the desktop tray app)
 dbbackup-cli daemon
@@ -77,7 +83,7 @@ cd ..
 # Build companion CLI
 go build -o dbbackup-cli ./cmd/dbbackup-cli
 
-# Build native desktop app (outputs to build/bin/)
+# Build native desktop app (outputs to build/bin/database-backups)
 wails build
 ```
 
@@ -88,6 +94,10 @@ GitHub Actions workflows live in [.github/workflows/ci.yml](.github/workflows/ci
 To build and publish release archives (`windows/amd64`, `darwin/universal`, `linux/amd64`) with `SHA256SUMS.txt`:
 
 ```sh
-git tag v2.0.0
-git push origin v2.0.0
+git tag -a 0.1 -m "Database Backups 0.1"
+git push origin 0.1
 ```
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

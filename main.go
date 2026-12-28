@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/netivo/db-backup/internal/crypto"
-	"github.com/netivo/db-backup/internal/storage"
+	"github.com/ManveruPL/Database-Backups/internal/crypto"
+	"github.com/ManveruPL/Database-Backups/internal/storage"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -50,7 +50,7 @@ func main() {
 	app := NewApp(store, startMinimized)
 
 	err = wails.Run(&options.App{
-		Title:         "Netivo DB Backup",
+		Title:         "Database Backups",
 		Width:         1220,
 		Height:        780,
 		MinWidth:      940,

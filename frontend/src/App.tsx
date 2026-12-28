@@ -166,7 +166,7 @@ export default function App() {
             </div>
             <div>
               <h1 className="flex items-center gap-2 text-base font-semibold leading-tight">
-                Netivo DB Backup
+                Database Backups
                 {appVersion ? (
                   <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-400">
                     v{appVersion}

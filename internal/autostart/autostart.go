@@ -5,8 +5,8 @@ import (
 	"os"
 )
 
-// AppName is the OS login-item identifier for Netivo DB Backup.
-const AppName = "NetivoDBBackup"
+// AppName is the OS login-item identifier for Database Backups.
+const AppName = "DatabaseBackups"
 
 // executablePath returns the absolute path to the currently running executable.
 func executablePath() (string, error) {

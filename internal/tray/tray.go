@@ -27,7 +27,7 @@ type Controller struct {
 func New(cb Callbacks) *Controller {
 	return &Controller{
 		cb:      cb,
-		tooltip: "Netivo DB Backup",
+		tooltip: "Database Backups",
 	}
 }
 
@@ -35,7 +35,7 @@ func New(cb Callbacks) *Controller {
 // If the tray is not ready yet, the text is queued and applied onReady.
 func (c *Controller) UpdateTooltip(text string) {
 	if text == "" {
-		text = "Netivo DB Backup"
+		text = "Database Backups"
 	}
 	c.mu.Lock()
 	c.tooltip = text
@@ -48,7 +48,7 @@ func (c *Controller) UpdateTooltip(text string) {
 
 func (c *Controller) setupMenu(iconBytes []byte) {
 	systray.SetIcon(iconBytes)
-	systray.SetTitle("Netivo DB Backup")
+	systray.SetTitle("Database Backups")
 
 	c.mu.Lock()
 	c.ready = true
@@ -67,7 +67,7 @@ func (c *Controller) setupMenu(iconBytes []byte) {
 		}
 	})
 
-	openItem := systray.AddMenuItem("Open Netivo DB Backup", "Show the main application window")
+	openItem := systray.AddMenuItem("Open Database Backups", "Show the main application window")
 	openItem.Click(func() {
 		if c.cb.OnShow != nil {
 			c.cb.OnShow()
@@ -83,7 +83,7 @@ func (c *Controller) setupMenu(iconBytes []byte) {
 
 	systray.AddSeparator()
 
-	quitItem := systray.AddMenuItem("Quit", "Exit Netivo DB Backup and stop the scheduler")
+	quitItem := systray.AddMenuItem("Quit", "Exit Database Backups and stop the scheduler")
 	quitItem.Click(func() {
 		if c.cb.OnQuit != nil {
 			c.cb.OnQuit()

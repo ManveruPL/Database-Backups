@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/netivo/db-backup/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/models"
 )
 
 // ErrNotFound is returned when a requested record does not exist.

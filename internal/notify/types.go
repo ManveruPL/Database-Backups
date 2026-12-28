@@ -25,7 +25,7 @@ type FailureEvent struct {
 
 func (e FailureEvent) title() string {
 	if e.IsTest {
-		return fmt.Sprintf("[Netivo DB Backup] Test notification — %s", e.ProfileName)
+		return fmt.Sprintf("[Database Backups] Test notification — %s", e.ProfileName)
 	}
 	label := "Backup failed"
 	switch e.Status {
@@ -34,12 +34,12 @@ func (e FailureEvent) title() string {
 	case "warning":
 		label = "Backup warning"
 	}
-	return fmt.Sprintf("[Netivo DB Backup] %s: %s", label, e.ProfileName)
+	return fmt.Sprintf("[Database Backups] %s: %s", label, e.ProfileName)
 }
 
 func (e FailureEvent) shortSummary() string {
 	if e.IsTest {
-		return fmt.Sprintf("Test notification from Netivo DB Backup on %s.", e.displayHost())
+		return fmt.Sprintf("Test notification from Database Backups on %s.", e.displayHost())
 	}
 	label := "failed"
 	switch e.Status {

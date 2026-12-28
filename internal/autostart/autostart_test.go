@@ -8,8 +8,8 @@ import (
 
 func TestAutostartFormatting(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		got := buildRunValue(`C:\Program Files\Netivo\netivo-db-backup.exe`)
-		want := `"C:\Program Files\Netivo\netivo-db-backup.exe" --minimized`
+		got := buildRunValue(`C:\Program Files\Database Backups\database-backups.exe`)
+		want := `"C:\Program Files\Database Backups\database-backups.exe" --minimized`
 		if got != want {
 			t.Fatalf("got %q, want %q", got, want)
 		}

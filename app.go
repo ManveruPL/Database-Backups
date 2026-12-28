@@ -12,15 +12,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/netivo/db-backup/internal/autostart"
-	"github.com/netivo/db-backup/internal/backup"
-	"github.com/netivo/db-backup/internal/models"
-	"github.com/netivo/db-backup/internal/notify"
-	"github.com/netivo/db-backup/internal/retention"
-	"github.com/netivo/db-backup/internal/scheduler"
-	"github.com/netivo/db-backup/internal/storage"
-	"github.com/netivo/db-backup/internal/tray"
-	"github.com/netivo/db-backup/internal/version"
+	"github.com/ManveruPL/Database-Backups/internal/autostart"
+	"github.com/ManveruPL/Database-Backups/internal/backup"
+	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/notify"
+	"github.com/ManveruPL/Database-Backups/internal/retention"
+	"github.com/ManveruPL/Database-Backups/internal/scheduler"
+	"github.com/ManveruPL/Database-Backups/internal/storage"
+	"github.com/ManveruPL/Database-Backups/internal/tray"
+	"github.com/ManveruPL/Database-Backups/internal/version"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -116,7 +116,7 @@ func (a *App) shutdown(_ context.Context) {
 func (a *App) refreshTrayTooltip() {
 	nextRuns := a.scheduler.NextRunMap()
 	if len(nextRuns) == 0 {
-		a.trayCtrl.UpdateTooltip("Netivo DB Backup — No scheduled backups")
+		a.trayCtrl.UpdateTooltip("Database Backups — No scheduled backups")
 		return
 	}
 	var earliest time.Time
@@ -125,7 +125,7 @@ func (a *App) refreshTrayTooltip() {
 			earliest = t
 		}
 	}
-	a.trayCtrl.UpdateTooltip(fmt.Sprintf("Netivo DB Backup — Next: %s", earliest.Format("Mon 15:04")))
+	a.trayCtrl.UpdateTooltip(fmt.Sprintf("Database Backups — Next: %s", earliest.Format("Mon 15:04")))
 }
 
 // GetDashboard returns all profiles enriched with running state, last run, and next run time.
@@ -395,7 +395,7 @@ func (a *App) ExportProfilesDialog(passphrase string) (string, error) {
 	if passphrase == "" {
 		return "", errors.New("export passphrase is required")
 	}
-	defaultName := fmt.Sprintf("netivo-profiles-%s.json.enc", time.Now().Format("2006-01-02"))
+	defaultName := fmt.Sprintf("database-backups-profiles-%s.json.enc", time.Now().Format("2006-01-02"))
 	savePath, err := wailsRuntime.SaveFileDialog(a.ctx, wailsRuntime.SaveDialogOptions{
 		Title:           "Export Encrypted Profiles",
 		DefaultFilename: defaultName,

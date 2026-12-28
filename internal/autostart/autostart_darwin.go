@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 )
 
-const launchAgentLabel = "com.netivo.dbbackup"
+const launchAgentLabel = "com.manverupl.databasebackups"
 
 func plistPath() (string, error) {
 	home, err := os.UserHomeDir()

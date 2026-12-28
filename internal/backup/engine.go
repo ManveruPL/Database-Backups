@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/netivo/db-backup/internal/models"
-	"github.com/netivo/db-backup/internal/notify"
-	"github.com/netivo/db-backup/internal/retention"
-	"github.com/netivo/db-backup/internal/storage"
+	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/notify"
+	"github.com/ManveruPL/Database-Backups/internal/retention"
+	"github.com/ManveruPL/Database-Backups/internal/storage"
 )
 
 const progressEmitInterval = 250 * time.Millisecond

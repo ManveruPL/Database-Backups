@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/netivo/db-backup/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/models"
 )
 
 // GetSetting reads a JSON-encoded setting value into dest.

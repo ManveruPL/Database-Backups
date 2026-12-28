@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/netivo/db-backup/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/models"
 	"golang.org/x/crypto/ssh"
 )
 

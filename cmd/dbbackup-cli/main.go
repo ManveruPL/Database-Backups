@@ -11,13 +11,13 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/netivo/db-backup/internal/backup"
-	"github.com/netivo/db-backup/internal/crypto"
-	"github.com/netivo/db-backup/internal/models"
-	"github.com/netivo/db-backup/internal/notify"
-	"github.com/netivo/db-backup/internal/scheduler"
-	"github.com/netivo/db-backup/internal/storage"
-	"github.com/netivo/db-backup/internal/version"
+	"github.com/ManveruPL/Database-Backups/internal/backup"
+	"github.com/ManveruPL/Database-Backups/internal/crypto"
+	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/notify"
+	"github.com/ManveruPL/Database-Backups/internal/scheduler"
+	"github.com/ManveruPL/Database-Backups/internal/storage"
+	"github.com/ManveruPL/Database-Backups/internal/version"
 )
 
 func main() {
@@ -99,7 +99,7 @@ func openStore(dbPath string) (*storage.Store, error) {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, `Netivo DB Backup CLI
+	fmt.Fprintln(os.Stderr, `Database Backups CLI
 
 Usage:
   dbbackup-cli [--db <path>] <command> [options]
@@ -460,7 +460,7 @@ func cmdDaemon(ctx context.Context, store *storage.Store, eng *backup.Engine, ar
 	}
 
 	nextRuns := sched.NextRunMap()
-	logMsg("Netivo DB Backup daemon started (%d scheduled profile(s); reload=%s)", len(nextRuns), reloadInterval.String())
+	logMsg("Database Backups daemon started (%d scheduled profile(s); reload=%s)", len(nextRuns), reloadInterval.String())
 	if profiles, err := store.ListProfiles(ctx); err == nil {
 		for _, p := range profiles {
 			if nr, ok := nextRuns[p.ID]; ok {

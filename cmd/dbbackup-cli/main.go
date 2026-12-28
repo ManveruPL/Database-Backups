@@ -14,6 +14,7 @@ import (
 	"github.com/netivo/db-backup/internal/backup"
 	"github.com/netivo/db-backup/internal/crypto"
 	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/scheduler"
 	"github.com/netivo/db-backup/internal/storage"
 )
 
@@ -64,6 +65,8 @@ func run(args []string) int {
 		return cmdProfile(ctx, store, cmdArgs)
 	case "history":
 		return cmdHistory(ctx, store, cmdArgs)
+	case "daemon":
+		return cmdDaemon(ctx, store, eng, cmdArgs)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command: %s\n\n", cmd)
 		printUsage()
@@ -100,6 +103,7 @@ Commands:
   profile add [flags]           Add a new backup profile
   profile delete <profile>      Delete a backup profile (ID or name)
   history [profile] [--limit N] Show recent backup run history
+  daemon [flags]                Run headless cron scheduler daemon
   help                          Show this help message`)
 }
 
@@ -298,11 +302,16 @@ func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int
 	triggers := fs.Bool("triggers", def.DumpTriggers, "Include --triggers")
 	events := fs.Bool("events", def.DumpEvents, "Include --events")
 	cronExpr := fs.String("cron", "", "Optional cron schedule expression")
+	runMissed := fs.Bool("run-missed", def.RunMissedOnStartup, "Run overdue scheduled backup on startup/wake")
 	retention := fs.Int("retention", def.RetentionCount, "Keep last N successful backups (0 = keep all)")
 	timeout := fs.Int("timeout", def.TimeoutSeconds, "Backup timeout in seconds")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if err := scheduler.ValidateCronExpr(*cronExpr); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
 	}
 
 	p := def
@@ -324,6 +333,7 @@ func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int
 	p.DumpTriggers = *triggers
 	p.DumpEvents = *events
 	p.CronExpr = *cronExpr
+	p.RunMissedOnStartup = *runMissed
 	p.RetentionCount = *retention
 	p.TimeoutSeconds = *timeout
 
@@ -391,6 +401,76 @@ func cmdHistory(ctx context.Context, store *storage.Store, args []string) int {
 	}
 	_ = tw.Flush()
 	return 0
+}
+
+func cmdDaemon(ctx context.Context, store *storage.Store, eng *backup.Engine, args []string) int {
+	fs := flag.NewFlagSet("daemon", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	noCatchUp := fs.Bool("no-catchup", false, "Skip running overdue scheduled backups on startup")
+	reloadInterval := fs.Duration("reload-interval", 60*time.Second, "Interval for reloading schedules/settings from SQLite (0 disables)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	logMsg := func(format string, a ...any) {
+		fmt.Printf("[%s] "+format+"\n", append([]any{time.Now().Format(time.RFC3339)}, a...)...)
+	}
+
+	cb := scheduler.Callbacks{
+		OnProgress: func(ev models.ProgressEvent) {
+			if ev.Message != "" {
+				logMsg("profile=%s stage=%s %s", ev.ProfileID, ev.Stage, ev.Message)
+			}
+		},
+		OnCompleted: func(profileID string, runRes *models.BackupRun, err error) {
+			if err != nil {
+				logMsg("profile=%s FAILED: %v", profileID, err)
+				return
+			}
+			if runRes != nil {
+				logMsg("profile=%s OK file=%s size=%s crc=%v duration=%s",
+					profileID, runRes.FilePath, formatBytes(runRes.BytesWritten), runRes.CRCVerified,
+					(time.Duration(runRes.DurationMs) * time.Millisecond).Round(time.Millisecond))
+			}
+		},
+	}
+
+	sched := scheduler.New(store, eng, cb)
+	if err := sched.Start(ctx, !*noCatchUp); err != nil {
+		fmt.Fprintf(os.Stderr, "error: start scheduler: %v\n", err)
+		return 1
+	}
+
+	nextRuns := sched.NextRunMap()
+	logMsg("Netivo DB Backup daemon started (%d scheduled profile(s); reload=%s)", len(nextRuns), reloadInterval.String())
+	if profiles, err := store.ListProfiles(ctx); err == nil {
+		for _, p := range profiles {
+			if nr, ok := nextRuns[p.ID]; ok {
+				logMsg("  scheduled %q (%s) next=%s", p.Name, p.CronExpr, nr.Format(time.RFC3339))
+			}
+		}
+	}
+
+	var reloadCh <-chan time.Time
+	if *reloadInterval > 0 {
+		ticker := time.NewTicker(*reloadInterval)
+		defer ticker.Stop()
+		reloadCh = ticker.C
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			logMsg("Shutdown signal received; stopping scheduler...")
+			sched.Stop()
+			logMsg("Scheduler stopped.")
+			return 0
+		case <-reloadCh:
+			if err := sched.Reload(ctx); err != nil {
+				logMsg("WARN reload failed: %v", err)
+			}
+		}
+	}
 }
 
 func formatBytes(b int64) string {

@@ -1,0 +1,269 @@
+package storage
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/netivo/db-backup/internal/crypto"
+	"github.com/netivo/db-backup/internal/models"
+)
+
+func openTestStore(t *testing.T, dbPath string) *Store {
+	t.Helper()
+	key := make([]byte, crypto.KeySize)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatalf("rand.Read: %v", err)
+	}
+	vault, err := crypto.NewVaultWithKey(key)
+	if err != nil {
+		t.Fatalf("NewVaultWithKey: %v", err)
+	}
+	s, err := Open(dbPath, vault)
+	if err != nil {
+		t.Fatalf("Open(%q): %v", dbPath, err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s
+}
+
+func sampleProfile(name string) models.Profile {
+	p := models.NewDefaultProfile()
+	p.Name = name
+	p.DBName = "wp_prod"
+	p.DBUser = "wp_user"
+	p.SSHHost = "example.com"
+	p.SSHUser = "backup"
+	p.LocalDest = `D:\Backups`
+	return p
+}
+
+func TestOpenDiskPathWithSpacesAndWAL(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "folder with spaces")
+	dbPath := filepath.Join(dir, "netivo test.db")
+	s := openTestStore(t, dbPath)
+
+	var mode string
+	if err := s.DB().QueryRow(`PRAGMA journal_mode;`).Scan(&mode); err != nil {
+		t.Fatalf("PRAGMA journal_mode: %v", err)
+	}
+	if !strings.EqualFold(mode, "wal") {
+		t.Fatalf("expected WAL journal_mode, got %q", mode)
+	}
+	var fk int
+	if err := s.DB().QueryRow(`PRAGMA foreign_keys;`).Scan(&fk); err != nil {
+		t.Fatalf("PRAGMA foreign_keys: %v", err)
+	}
+	if fk != 1 {
+		t.Fatalf("expected foreign_keys=1, got %d", fk)
+	}
+}
+
+func TestProfileCRUDAndSecretEncryption(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, ":memory:")
+
+	in := sampleProfile("Site Alpha")
+	secrets := models.ProfileSecrets{
+		DBPassword:       "super-secret-db-pass!'$",
+		SSHPassword:      "super-secret-ssh-pass",
+		SSHKeyPassphrase: "key-passphrase",
+	}
+
+	created, err := s.CreateProfile(ctx, &in, secrets)
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	if created.ID == "" {
+		t.Fatal("expected generated UUID id")
+	}
+	if !created.HasDBPassword || !created.HasSSHPassword || !created.HasSSHKeyPassphrase {
+		t.Fatal("expected Has* secret flags to be true")
+	}
+
+	// Verify ciphertext at rest does not contain plaintext password.
+	var rawBlob []byte
+	if err := s.DB().QueryRowContext(ctx, `SELECT db_password_enc FROM profiles WHERE id = ?`, created.ID).Scan(&rawBlob); err != nil {
+		t.Fatalf("query raw blob: %v", err)
+	}
+	if bytes.Contains(rawBlob, []byte(secrets.DBPassword)) {
+		t.Fatal("plaintext DB password found in SQLite blob")
+	}
+
+	gotSecrets, err := s.GetProfileSecrets(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetProfileSecrets: %v", err)
+	}
+	if gotSecrets != secrets {
+		t.Fatalf("decrypted secrets mismatch: got %+v, want %+v", gotSecrets, secrets)
+	}
+
+	// Update metadata with nil SecretUpdates -> preserves existing secrets.
+	created.DBHost = "10.0.0.5"
+	updated, err := s.UpdateProfile(ctx, created, models.SecretUpdates{})
+	if err != nil {
+		t.Fatalf("UpdateProfile preserve: %v", err)
+	}
+	if updated.DBHost != "10.0.0.5" || !updated.HasDBPassword {
+		t.Fatalf("unexpected updated profile: %+v", updated)
+	}
+	afterPreserve, err := s.GetProfileSecrets(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetProfileSecrets after preserve: %v", err)
+	}
+	if afterPreserve != secrets {
+		t.Fatalf("secrets were not preserved: got %+v", afterPreserve)
+	}
+
+	// Clear SSHPassword explicitly via empty string pointer.
+	empty := ""
+	newDB := "rotated-db-pass"
+	updated2, err := s.UpdateProfile(ctx, updated, models.SecretUpdates{
+		DBPassword:  &newDB,
+		SSHPassword: &empty,
+	})
+	if err != nil {
+		t.Fatalf("UpdateProfile rotate/clear: %v", err)
+	}
+	if !updated2.HasDBPassword || updated2.HasSSHPassword || !updated2.HasSSHKeyPassphrase {
+		t.Fatalf("unexpected Has* flags after rotate/clear: %+v", updated2)
+	}
+	afterRotate, err := s.GetProfileSecrets(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetProfileSecrets after rotate: %v", err)
+	}
+	if afterRotate.DBPassword != newDB || afterRotate.SSHPassword != "" || afterRotate.SSHKeyPassphrase != secrets.SSHKeyPassphrase {
+		t.Fatalf("unexpected secrets after rotate/clear: %+v", afterRotate)
+	}
+
+	// Lookup by name and fingerprint update.
+	if err := s.UpdateHostKeyFingerprint(ctx, created.ID, "SHA256:abc123"); err != nil {
+		t.Fatalf("UpdateHostKeyFingerprint: %v", err)
+	}
+	byName, err := s.GetProfileByIDOrName(ctx, "Site Alpha")
+	if err != nil {
+		t.Fatalf("GetProfileByIDOrName: %v", err)
+	}
+	if byName.SSHHostKeyFingerprint != "SHA256:abc123" {
+		t.Fatalf("fingerprint mismatch: %q", byName.SSHHostKeyFingerprint)
+	}
+
+	list, err := s.ListProfiles(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("ListProfiles: len=%d err=%v", len(list), err)
+	}
+}
+
+func TestOnDeleteCascadeAndCheckConstraint(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, ":memory:")
+
+	p := sampleProfile("Cascade Site")
+	created, err := s.CreateProfile(ctx, &p, models.ProfileSecrets{})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	run := &models.BackupRun{
+		ProfileID:    created.ID,
+		Status:       models.RunStatusSuccess,
+		Trigger:      models.RunTriggerManual,
+		TransferMode: created.TransferMode,
+		FilePath:     `D:\Backups\site.sql.gz`,
+		BytesWritten: 4096,
+		CRCVerified:  true,
+		StartedAt:    time.Now().UTC().Format(time.RFC3339),
+	}
+	if err := s.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+
+	if err := s.DeleteProfile(ctx, created.ID); err != nil {
+		t.Fatalf("DeleteProfile: %v", err)
+	}
+	if _, err := s.GetRun(ctx, run.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected backup_run to be deleted via ON DELETE CASCADE, got err=%v", err)
+	}
+
+	// CHECK constraint must reject invalid transfer_mode directly in SQLite.
+	_, err = s.DB().ExecContext(ctx, `
+		INSERT INTO profiles (id, name, db_name, db_user, transfer_mode, local_dest, created_at, updated_at)
+		VALUES ('bad-id', 'Bad', 'db', 'user', 'ftp', '/tmp', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`)
+	if err == nil {
+		t.Fatal("expected CHECK constraint error for invalid transfer_mode")
+	}
+}
+
+func TestRecoverStaleRuns(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, ":memory:")
+
+	p := sampleProfile("Recovery Site")
+	created, err := s.CreateProfile(ctx, &p, models.ProfileSecrets{})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+	running := &models.BackupRun{ProfileID: created.ID, Status: models.RunStatusRunning, Trigger: models.RunTriggerCLI, TransferMode: created.TransferMode, StartedAt: now}
+	success := &models.BackupRun{ProfileID: created.ID, Status: models.RunStatusSuccess, Trigger: models.RunTriggerManual, TransferMode: created.TransferMode, StartedAt: now, CRCVerified: true}
+	if err := s.CreateRun(ctx, running); err != nil {
+		t.Fatalf("CreateRun running: %v", err)
+	}
+	if err := s.CreateRun(ctx, success); err != nil {
+		t.Fatalf("CreateRun success: %v", err)
+	}
+
+	n, err := s.RecoverStaleRuns(ctx)
+	if err != nil {
+		t.Fatalf("RecoverStaleRuns: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("expected 1 recovered run, got %d", n)
+	}
+
+	gotRunning, _ := s.GetRun(ctx, running.ID)
+	if gotRunning.Status != models.RunStatusFailed || gotRunning.FinishedAt == "" || gotRunning.ErrorMessage == "" {
+		t.Fatalf("unexpected recovered run: %+v", gotRunning)
+	}
+	gotSuccess, _ := s.GetRun(ctx, success.ID)
+	if gotSuccess.Status != models.RunStatusSuccess {
+		t.Fatalf("expected success run untouched, got %+v", gotSuccess)
+	}
+}
+
+func TestAppSettingsRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, ":memory:")
+
+	defaults, err := s.GetAppSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetAppSettings defaults: %v", err)
+	}
+	if defaults.MaxConcurrentJobs != 3 || defaults.MinFreeDiskGB != 20 {
+		t.Fatalf("unexpected defaults: %+v", defaults)
+	}
+
+	want := models.AppSettings{
+		MaxConcurrentJobs: 5,
+		MinFreeDiskGB:     50,
+		MysqldumpPath:     `C:\tools\mysqldump.exe`,
+		StartMinimized:    true,
+		StartOnLogin:      true,
+	}
+	if err := s.SaveAppSettings(ctx, want); err != nil {
+		t.Fatalf("SaveAppSettings: %v", err)
+	}
+	got, err := s.GetAppSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetAppSettings: %v", err)
+	}
+	if got != want {
+		t.Fatalf("settings mismatch: got %+v, want %+v", got, want)
+	}
+}

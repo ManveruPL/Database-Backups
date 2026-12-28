@@ -24,8 +24,54 @@ type Store struct {
 	tempLockDir bool
 }
 
-// DefaultDBPath returns the OS-conventional path for netivo.db.
+const (
+	// EnvDBPath overrides the default SQLite database location when set.
+	EnvDBPath = "DATABASE_BACKUPS_DB"
+	// ServiceModeMarker marks a system data directory initialized for shared UI/CLI/service access.
+	ServiceModeMarker = ".service-mode"
+)
+
+// SystemDataDir returns the OS-conventional shared data directory for system service mode.
+func SystemDataDir() string {
+	switch runtime.GOOS {
+	case "windows":
+		base := os.Getenv("PROGRAMDATA")
+		if base == "" {
+			base = `C:\ProgramData`
+		}
+		return filepath.Join(base, "DatabaseBackups")
+	case "darwin":
+		return "/Library/Application Support/DatabaseBackups"
+	default:
+		return "/var/lib/database-backups"
+	}
+}
+
+// DefaultKeyPath returns the shared service vault key path alongside the database file.
+func DefaultKeyPath(dbPath string) string {
+	return filepath.Join(filepath.Dir(dbPath), crypto.KeyFileName)
+}
+
+// DefaultDBPath returns the OS-conventional path for backups.db.
+// Resolution order:
+// 1. DATABASE_BACKUPS_DB environment variable.
+// 2. Shared SystemDataDir()/backups.db when .service-mode marker exists and vault.key is readable.
+// 3. Per-user OS app data directory.
 func DefaultDBPath() (string, error) {
+	if env := strings.TrimSpace(os.Getenv(EnvDBPath)); env != "" {
+		return env, nil
+	}
+
+	sysDir := SystemDataDir()
+	markerPath := filepath.Join(sysDir, ServiceModeMarker)
+	keyPath := filepath.Join(sysDir, crypto.KeyFileName)
+	if _, err := os.Stat(markerPath); err == nil {
+		if f, oErr := os.Open(keyPath); oErr == nil {
+			_ = f.Close()
+			return filepath.Join(sysDir, "backups.db"), nil
+		}
+	}
+
 	switch runtime.GOOS {
 	case "windows":
 		base := os.Getenv("LOCALAPPDATA")

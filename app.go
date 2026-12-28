@@ -14,6 +14,7 @@ import (
 
 	"github.com/ManveruPL/Database-Backups/internal/autostart"
 	"github.com/ManveruPL/Database-Backups/internal/backup"
+	"github.com/ManveruPL/Database-Backups/internal/crypto"
 	"github.com/ManveruPL/Database-Backups/internal/models"
 	"github.com/ManveruPL/Database-Backups/internal/notify"
 	"github.com/ManveruPL/Database-Backups/internal/retention"
@@ -35,22 +36,51 @@ type App struct {
 	startMinimized bool
 }
 
-// NewApp constructs the desktop App coordinator.
-func NewApp(store *storage.Store, startMinimized bool) *App {
-	app := &App{
-		store:          store,
-		engine:         backup.NewEngine(store),
+// NewApp constructs the desktop App coordinator without touching storage or keyring
+// so Wails binding generation works safely in headless CI environments.
+func NewApp(startMinimized bool) *App {
+	return &App{
 		startMinimized: startMinimized,
 	}
+}
+
+func (a *App) ensureReady() error {
+	if a.store == nil || a.scheduler == nil || a.engine == nil {
+		return errors.New("application is still initializing or failed to open storage")
+	}
+	return nil
+}
+
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+
+	dbPath, err := storage.DefaultDBPath()
+	if err != nil {
+		a.failStartup(ctx, fmt.Sprintf("Failed to resolve database path: %v", err))
+		return
+	}
+	vault, err := crypto.OpenDefaultVault(storage.DefaultSaltPath(dbPath))
+	if err != nil {
+		a.failStartup(ctx, fmt.Sprintf("Failed to open credential vault: %v", err))
+		return
+	}
+	store, err := storage.Open(dbPath, vault)
+	if err != nil {
+		a.failStartup(ctx, fmt.Sprintf("Failed to open database: %v", err))
+		return
+	}
+
+	a.store = store
+	a.engine = backup.NewEngine(store)
 
 	cb := scheduler.Callbacks{
 		OnProgress: func(ev models.ProgressEvent) {
-			if app.ctx != nil {
-				wailsRuntime.EventsEmit(app.ctx, "backup:progress", ev)
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "backup:progress", ev)
 			}
 		},
 		OnCompleted: func(profileID string, runRes *models.BackupRun, err error) {
-			if app.ctx != nil {
+			if a.ctx != nil {
 				ev := models.BackupCompletedEvent{
 					ProfileID: profileID,
 					Run:       runRes,
@@ -58,38 +88,38 @@ func NewApp(store *storage.Store, startMinimized bool) *App {
 				if err != nil {
 					ev.Error = err.Error()
 				}
-				wailsRuntime.EventsEmit(app.ctx, "backup:completed", ev)
+				wailsRuntime.EventsEmit(a.ctx, "backup:completed", ev)
 			}
-			app.refreshTrayTooltip()
+			a.refreshTrayTooltip()
 		},
 		OnScheduleUpdated: func() {
-			if app.ctx != nil {
-				wailsRuntime.EventsEmit(app.ctx, "schedule:updated", true)
+			if a.ctx != nil {
+				wailsRuntime.EventsEmit(a.ctx, "schedule:updated", true)
 			}
-			app.refreshTrayTooltip()
+			a.refreshTrayTooltip()
 		},
 	}
 
-	app.scheduler = scheduler.New(store, app.engine, cb)
-	app.trayCtrl = tray.New(tray.Callbacks{
+	a.scheduler = scheduler.New(store, a.engine, cb)
+	a.trayCtrl = tray.New(tray.Callbacks{
 		OnShow: func() {
-			if app.ctx != nil {
-				wailsRuntime.WindowShow(app.ctx)
-				wailsRuntime.WindowUnminimise(app.ctx)
+			if a.ctx != nil {
+				wailsRuntime.WindowShow(a.ctx)
+				wailsRuntime.WindowUnminimise(a.ctx)
 			}
 		},
 		OnRunAllDue: func() {
-			app.RunAllDue()
+			a.RunAllDue()
 		},
 		OnQuit: func() {
-			app.Quit()
+			a.Quit()
 		},
 	})
-	return app
-}
 
-func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
+	if settings, sErr := store.GetAppSettings(ctx); sErr == nil && settings.StartMinimized {
+		a.startMinimized = true
+	}
+
 	_ = a.scheduler.Start(ctx, true)
 	a.trayCtrl.Start()
 	a.refreshTrayTooltip()
@@ -97,6 +127,17 @@ func (a *App) startup(ctx context.Context) {
 	if a.startMinimized {
 		wailsRuntime.WindowHide(ctx)
 	}
+}
+
+func (a *App) failStartup(ctx context.Context, msg string) {
+	fmt.Fprintln(os.Stderr, msg)
+	_, _ = wailsRuntime.MessageDialog(ctx, wailsRuntime.MessageDialogOptions{
+		Type:    wailsRuntime.ErrorDialog,
+		Title:   "Database Backups — Startup Error",
+		Message: msg,
+	})
+	a.quitting.Store(true)
+	wailsRuntime.Quit(ctx)
 }
 
 func (a *App) beforeClose(ctx context.Context) bool {
@@ -108,12 +149,21 @@ func (a *App) beforeClose(ctx context.Context) bool {
 }
 
 func (a *App) shutdown(_ context.Context) {
-	a.trayCtrl.Stop()
-	a.scheduler.Stop()
-	_ = a.store.Close()
+	if a.trayCtrl != nil {
+		a.trayCtrl.Stop()
+	}
+	if a.scheduler != nil {
+		a.scheduler.Stop()
+	}
+	if a.store != nil {
+		_ = a.store.Close()
+	}
 }
 
 func (a *App) refreshTrayTooltip() {
+	if a.scheduler == nil || a.trayCtrl == nil {
+		return
+	}
 	nextRuns := a.scheduler.NextRunMap()
 	if len(nextRuns) == 0 {
 		a.trayCtrl.UpdateTooltip("Database Backups — No scheduled backups")
@@ -130,6 +180,9 @@ func (a *App) refreshTrayTooltip() {
 
 // GetDashboard returns all profiles enriched with running state, last run, and next run time.
 func (a *App) GetDashboard() ([]models.ProfileDashboardItem, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	ctx := a.opCtx()
 	profiles, err := a.store.ListProfiles(ctx)
 	if err != nil {
@@ -156,11 +209,17 @@ func (a *App) GetDashboard() ([]models.ProfileDashboardItem, error) {
 
 // GetProfile loads a single profile by ID (without raw secrets).
 func (a *App) GetProfile(id string) (*models.Profile, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	return a.store.GetProfile(a.opCtx(), id)
 }
 
 // SaveProfile creates or updates a profile, validates cron, and reloads the scheduler.
 func (a *App) SaveProfile(req models.ProfileSaveRequest) (*models.Profile, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	if err := scheduler.ValidateCronExpr(req.Profile.CronExpr); err != nil {
 		return nil, err
 	}
@@ -191,6 +250,9 @@ func (a *App) SaveProfile(req models.ProfileSaveRequest) (*models.Profile, error
 
 // DeleteProfile deletes a profile by UUID and reloads the scheduler.
 func (a *App) DeleteProfile(id string) error {
+	if err := a.ensureReady(); err != nil {
+		return err
+	}
 	a.scheduler.CancelProfile(id)
 	ctx := a.opCtx()
 	if err := a.store.DeleteProfile(ctx, id); err != nil {
@@ -202,6 +264,9 @@ func (a *App) DeleteProfile(id string) error {
 
 // ToggleProfileEnabled enables or pauses a profile and reloads the scheduler.
 func (a *App) ToggleProfileEnabled(id string, enabled bool) (*models.Profile, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	ctx := a.opCtx()
 	p, err := a.store.GetProfile(ctx, id)
 	if err != nil {
@@ -218,12 +283,18 @@ func (a *App) ToggleProfileEnabled(id string, enabled bool) (*models.Profile, er
 
 // ResetHostKeyFingerprint clears the pinned TOFU SSH host key fingerprint for a profile.
 func (a *App) ResetHostKeyFingerprint(id string) error {
+	if err := a.ensureReady(); err != nil {
+		return err
+	}
 	return a.store.UpdateHostKeyFingerprint(a.opCtx(), id, "")
 }
 
 // TestConnection runs categorized SSH / dump tools / MySQL / destination tests asynchronously.
 // When editing an existing profile, nil SecretUpdates fields fall back to stored secrets.
 func (a *App) TestConnection(req models.ProfileSaveRequest) (*models.ConnectionTestResult, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(a.opCtx(), 45*time.Second)
 	defer cancel()
 
@@ -263,6 +334,9 @@ func (a *App) TestConnection(req models.ProfileSaveRequest) (*models.ConnectionT
 
 // RunBackup enqueues a manual backup run for profileID inside the bounded worker pool.
 func (a *App) RunBackup(profileID string) error {
+	if err := a.ensureReady(); err != nil {
+		return err
+	}
 	if !a.scheduler.Enqueue(profileID, models.RunTriggerManual) {
 		return errors.New("backup is already queued or running for this profile")
 	}
@@ -271,16 +345,25 @@ func (a *App) RunBackup(profileID string) error {
 
 // RunAllDue enqueues all overdue scheduled profiles immediately.
 func (a *App) RunAllDue() int {
+	if a.scheduler == nil {
+		return 0
+	}
 	return a.scheduler.CheckMissedSchedules(a.opCtx())
 }
 
 // CancelBackup cancels a queued or running backup for profileID.
 func (a *App) CancelBackup(profileID string) bool {
+	if a.scheduler == nil {
+		return false
+	}
 	return a.scheduler.CancelProfile(profileID)
 }
 
 // GetHistory returns recent backup runs (for all profiles when profileID is empty).
 func (a *App) GetHistory(profileID string, limit int) ([]models.BackupRun, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	if limit <= 0 {
 		limit = 100
 	}
@@ -293,6 +376,9 @@ func (a *App) GetHistory(profileID string, limit int) ([]models.BackupRun, error
 
 // GetSettings loads global application settings.
 func (a *App) GetSettings() (models.AppSettings, error) {
+	if err := a.ensureReady(); err != nil {
+		return models.DefaultAppSettings(), err
+	}
 	cfg, err := a.store.GetAppSettings(a.opCtx())
 	if err != nil {
 		return cfg, err
@@ -305,6 +391,9 @@ func (a *App) GetSettings() (models.AppSettings, error) {
 
 // SaveSettings persists global settings, syncs OS login autostart, and reloads the scheduler.
 func (a *App) SaveSettings(cfg models.AppSettings) error {
+	if err := a.ensureReady(); err != nil {
+		return err
+	}
 	ctx := a.opCtx()
 	if err := a.store.SaveAppSettings(ctx, cfg); err != nil {
 		return err
@@ -317,10 +406,11 @@ func (a *App) SaveSettings(cfg models.AppSettings) error {
 
 // CheckDiskStatus checks mount-root presence and free disk space for path.
 func (a *App) CheckDiskStatus(path string) models.DiskStatus {
-	settings, err := a.store.GetAppSettings(a.opCtx())
 	minGB := 20
-	if err == nil {
-		minGB = settings.MinFreeDiskGB
+	if a.store != nil {
+		if settings, err := a.store.GetAppSettings(a.opCtx()); err == nil {
+			minGB = settings.MinFreeDiskGB
+		}
 	}
 	info, err := retention.CheckDiskSpace(path, minGB)
 	if err != nil {
@@ -392,6 +482,9 @@ func (a *App) OpenFolder(path string) error {
 
 // ExportProfilesDialog opens a Save File dialog and exports encrypted profiles.
 func (a *App) ExportProfilesDialog(passphrase string) (string, error) {
+	if err := a.ensureReady(); err != nil {
+		return "", err
+	}
 	if passphrase == "" {
 		return "", errors.New("export passphrase is required")
 	}
@@ -418,6 +511,9 @@ func (a *App) ExportProfilesDialog(passphrase string) (string, error) {
 
 // ImportProfilesDialog opens an Open File dialog and imports encrypted profiles.
 func (a *App) ImportProfilesDialog(passphrase string, overwrite bool) (*models.ImportResult, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	if passphrase == "" {
 		return nil, errors.New("import passphrase is required")
 	}
@@ -444,17 +540,26 @@ func (a *App) ImportProfilesDialog(passphrase string, overwrite bool) (*models.I
 
 // GetNotificationSettings loads failure notification settings without exposing raw secrets.
 func (a *App) GetNotificationSettings() (models.NotificationSettings, error) {
+	if err := a.ensureReady(); err != nil {
+		return models.NotificationSettings{}, err
+	}
 	return a.store.GetNotificationSettings(a.opCtx())
 }
 
 // SaveNotificationSettings persists failure notification settings and optional encrypted secrets.
 func (a *App) SaveNotificationSettings(req models.NotificationSaveRequest) (models.NotificationSettings, error) {
+	if err := a.ensureReady(); err != nil {
+		return models.NotificationSettings{}, err
+	}
 	return a.store.SaveNotificationSettings(a.opCtx(), req.Settings, req.Secrets)
 }
 
 // TestNotification sends a synthetic test alert to one channel ("smtp", "google_chat", "slack") or "all".
 // Nil secret update fields fall back to currently saved encrypted credentials.
 func (a *App) TestNotification(req models.NotificationSaveRequest, channel string) ([]models.NotificationChannelResult, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(a.opCtx(), 30*time.Second)
 	defer cancel()
 

@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/zalando/go-keyring"
 	"golang.org/x/crypto/argon2"
@@ -26,6 +27,10 @@ const (
 	SaltSize = 16
 	// PassphraseEnvVar configures the headless/keychain-less fallback passphrase.
 	PassphraseEnvVar = "NETIVO_VAULT_PASSPHRASE"
+	// AltPassphraseEnvVar is the preferred alias for PassphraseEnvVar.
+	AltPassphraseEnvVar = "DATABASE_BACKUPS_VAULT_PASSPHRASE"
+	// KeyFileName is the filename of the shared service AES-256 master key file.
+	KeyFileName = "vault.key"
 )
 
 var (
@@ -111,19 +116,81 @@ func OpenVaultWithKeyring(kr KeyringBackend) (*Vault, error) {
 	return NewVaultWithKey(key)
 }
 
-// OpenDefaultVault tries the OS keyring first, and falls back to NETIVO_VAULT_PASSPHRASE
-// with a persisted random salt file at saltPath when the keyring is unavailable or when
-// explicitly overridden by the passphrase environment variable.
+// OpenVaultWithKeyFile loads a base64-encoded 32-byte AES-256 key from keyPath.
+func OpenVaultWithKeyFile(keyPath string) (*Vault, error) {
+	raw, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: read vault key file: %w", err)
+	}
+	encoded := strings.TrimSpace(string(raw))
+	key, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, fmt.Errorf("crypto: decode vault key file: %w", err)
+	}
+	return NewVaultWithKey(key)
+}
+
+// InitKeyFile ensures a valid base64-encoded 32-byte master key file exists at keyPath.
+// If keyPath already exists, it is validated without overwriting and (false, nil) is returned.
+// If created, (true, nil) is returned.
+func InitKeyFile(keyPath string, mode os.FileMode) (bool, error) {
+	if keyPath == "" {
+		return false, errors.New("crypto: key path cannot be empty")
+	}
+	if mode == 0 {
+		mode = 0o600
+	}
+	if _, err := os.Stat(keyPath); err == nil {
+		if _, openErr := OpenVaultWithKeyFile(keyPath); openErr != nil {
+			return false, fmt.Errorf("crypto: existing vault key file is invalid: %w", openErr)
+		}
+		return false, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, fmt.Errorf("crypto: stat vault key file: %w", err)
+	}
+
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o750); err != nil {
+		return false, fmt.Errorf("crypto: create vault key dir: %w", err)
+	}
+	key := make([]byte, KeySize)
+	if _, err := io.ReadFull(rand.Reader, key); err != nil {
+		return false, fmt.Errorf("crypto: generate master key: %w", err)
+	}
+	encoded := base64.StdEncoding.EncodeToString(key) + "\n"
+	if err := os.WriteFile(keyPath, []byte(encoded), mode); err != nil {
+		return false, fmt.Errorf("crypto: write vault key file: %w", err)
+	}
+	if err := os.Chmod(keyPath, mode); err != nil {
+		return false, fmt.Errorf("crypto: chmod vault key file: %w", err)
+	}
+	return true, nil
+}
+
+// OpenDefaultVault selects the vault backend in order:
+// 1. DATABASE_BACKUPS_VAULT_PASSPHRASE or NETIVO_VAULT_PASSPHRASE env var (with saltPath).
+// 2. Shared key file (vault.key) alongside saltPath when present (system service mode).
+// 3. OS keyring (Keychain / Credential Manager / Secret Service).
 func OpenDefaultVault(saltPath string) (*Vault, error) {
-	if passphrase := os.Getenv(PassphraseEnvVar); passphrase != "" {
+	passphrase := os.Getenv(AltPassphraseEnvVar)
+	if passphrase == "" {
+		passphrase = os.Getenv(PassphraseEnvVar)
+	}
+	if passphrase != "" {
 		return openPassphraseVault(passphrase, saltPath)
+	}
+
+	if saltPath != "" {
+		keyPath := filepath.Join(filepath.Dir(saltPath), KeyFileName)
+		if info, err := os.Stat(keyPath); err == nil && !info.IsDir() {
+			return OpenVaultWithKeyFile(keyPath)
+		}
 	}
 
 	vault, err := OpenVaultWithKeyring(osKeyring{})
 	if err == nil {
 		return vault, nil
 	}
-	return nil, fmt.Errorf("failed to open OS keychain vault (%w); set %s for headless/passphrase mode", err, PassphraseEnvVar)
+	return nil, fmt.Errorf("failed to open OS keychain vault (%w); set %s or %s for headless/passphrase mode", err, AltPassphraseEnvVar, PassphraseEnvVar)
 }
 
 func openPassphraseVault(passphrase, saltPath string) (*Vault, error) {

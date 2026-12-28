@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -50,6 +52,10 @@ func run(args []string) int {
 
 	cmd := rest[0]
 	cmdArgs := rest[1:]
+
+	if cmd == "vault" {
+		return cmdVault(cmdArgs)
+	}
 
 	store, err := openStore(*dbPathFlag)
 	if err != nil {
@@ -113,8 +119,72 @@ Commands:
   history [profile] [--limit N] Show recent backup run history
   daemon [flags]                Run headless cron scheduler daemon
   notify test [--channel ...]   Send a test alert to configured notification channel(s)
+  vault init [--dir] [--mode]   Initialize shared service vault key, marker, and database
   version                       Show version and build metadata
   help                          Show this help message`)
+}
+
+func cmdVault(args []string) int {
+	if len(args) == 0 || args[0] != "init" {
+		fmt.Fprintln(os.Stderr, "usage: dbbackup-cli vault init [--dir <path>] [--mode 0660]")
+		return 2
+	}
+	fs := flag.NewFlagSet("vault init", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	dir := fs.String("dir", storage.SystemDataDir(), "Directory for shared vault.key, .service-mode, and backups.db")
+	modeStr := fs.String("mode", "0660", "Octal file permissions for vault.key")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*dir) == "" {
+		fmt.Fprintln(os.Stderr, "error: --dir cannot be empty")
+		return 2
+	}
+	modeVal, err := strconv.ParseUint(*modeStr, 8, 32)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: invalid --mode %q (expected octal, e.g. 0660): %v\n", *modeStr, err)
+		return 2
+	}
+
+	if err := os.MkdirAll(*dir, 0o750); err != nil {
+		fmt.Fprintf(os.Stderr, "error: create directory %s: %v\n", *dir, err)
+		return 1
+	}
+
+	keyPath := filepath.Join(*dir, crypto.KeyFileName)
+	created, err := crypto.InitKeyFile(keyPath, os.FileMode(modeVal))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+
+	markerPath := filepath.Join(*dir, storage.ServiceModeMarker)
+	if _, statErr := os.Stat(markerPath); os.IsNotExist(statErr) {
+		if err := os.WriteFile(markerPath, []byte("service\n"), 0o644); err != nil {
+			fmt.Fprintf(os.Stderr, "error: write marker file %s: %v\n", markerPath, err)
+			return 1
+		}
+	}
+
+	vault, err := crypto.OpenVaultWithKeyFile(keyPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	dbPath := filepath.Join(*dir, "backups.db")
+	store, err := storage.Open(dbPath, vault)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: initialize database %s: %v\n", dbPath, err)
+		return 1
+	}
+	_ = store.Close()
+
+	if created {
+		fmt.Printf("Initialized shared vault key at %s and database at %s\n", keyPath, dbPath)
+	} else {
+		fmt.Printf("Verified existing shared vault key at %s and database at %s\n", keyPath, dbPath)
+	}
+	return 0
 }
 
 func cmdList(ctx context.Context, store *storage.Store) int {

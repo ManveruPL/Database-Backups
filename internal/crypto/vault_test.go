@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -204,5 +205,82 @@ func TestPassphraseVaultAndFallback(t *testing.T) {
 	}
 	if _, err := v3.Decrypt(enc); !errors.Is(err, ErrInvalidCiphertext) {
 		t.Fatalf("expected ErrInvalidCiphertext for wrong passphrase, got %v", err)
+	}
+}
+
+func TestKeyFileInitAndOpenDefaultVault(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, KeyFileName)
+	saltPath := filepath.Join(dir, "vault.salt")
+
+	created, err := InitKeyFile(keyPath, 0o600)
+	if err != nil {
+		t.Fatalf("InitKeyFile create: %v", err)
+	}
+	if !created {
+		t.Fatal("expected InitKeyFile to report created=true on first call")
+	}
+
+	// Second call must be idempotent and preserve the existing key.
+	before, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatalf("read key file: %v", err)
+	}
+	created, err = InitKeyFile(keyPath, 0o600)
+	if err != nil {
+		t.Fatalf("InitKeyFile idempotent: %v", err)
+	}
+	if created {
+		t.Fatal("expected InitKeyFile to report created=false on existing valid key")
+	}
+	after, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatalf("re-read key file: %v", err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("InitKeyFile modified an existing valid key file")
+	}
+
+	// OpenDefaultVault must select vault.key when no passphrase env var is set.
+	t.Setenv(AltPassphraseEnvVar, "")
+	t.Setenv(PassphraseEnvVar, "")
+	v1, err := OpenDefaultVault(saltPath)
+	if err != nil {
+		t.Fatalf("OpenDefaultVault with key file: %v", err)
+	}
+	enc, err := v1.Encrypt("shared-service-secret")
+	if err != nil {
+		t.Fatalf("Encrypt: %v", err)
+	}
+
+	v2, err := OpenVaultWithKeyFile(keyPath)
+	if err != nil {
+		t.Fatalf("OpenVaultWithKeyFile: %v", err)
+	}
+	dec, err := v2.Decrypt(enc)
+	if err != nil {
+		t.Fatalf("Decrypt: %v", err)
+	}
+	if dec != "shared-service-secret" {
+		t.Fatalf("got %q, want %q", dec, "shared-service-secret")
+	}
+
+	// DATABASE_BACKUPS_VAULT_PASSPHRASE must override vault.key.
+	t.Setenv(AltPassphraseEnvVar, "override-passphrase")
+	v3, err := OpenDefaultVault(saltPath)
+	if err != nil {
+		t.Fatalf("OpenDefaultVault with AltPassphraseEnvVar: %v", err)
+	}
+	if _, err := v3.Decrypt(enc); !errors.Is(err, ErrInvalidCiphertext) {
+		t.Fatalf("expected ErrInvalidCiphertext when overridden by AltPassphraseEnvVar, got %v", err)
+	}
+
+	// Corrupt key file must fail InitKeyFile without overwriting.
+	corruptPath := filepath.Join(t.TempDir(), KeyFileName)
+	if err := os.WriteFile(corruptPath, []byte("not-valid-base64!!!"), 0o600); err != nil {
+		t.Fatalf("write corrupt key: %v", err)
+	}
+	if _, err := InitKeyFile(corruptPath, 0o600); err == nil {
+		t.Fatal("expected InitKeyFile to fail on corrupt existing key file")
 	}
 }

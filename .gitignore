@@ -1,0 +1,11 @@
+*.exe
+dbbackup-cli
+*.part
+*.sql.gz
+*.db
+*.db-wal
+*.db-shm
+build/bin/
+frontend/node_modules/
+frontend/dist/
+.env

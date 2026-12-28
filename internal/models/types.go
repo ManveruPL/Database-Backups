@@ -1,0 +1,160 @@
+package models
+
+// Transfer mode constants matching the CHECK constraint in the profiles table.
+const (
+	TransferModeSSHStream = "ssh_stream"
+	TransferModeSSHSFTP   = "ssh_sftp"
+	TransferModeDirect    = "direct"
+)
+
+// SSH authentication type constants.
+const (
+	SSHAuthPassword = "password"
+	SSHAuthKey      = "key"
+)
+
+// Backup run status constants.
+const (
+	RunStatusRunning   = "running"
+	RunStatusSuccess   = "success"
+	RunStatusFailed    = "failed"
+	RunStatusCancelled = "cancelled"
+)
+
+// Backup run trigger constants.
+const (
+	RunTriggerManual   = "manual"
+	RunTriggerSchedule = "schedule"
+	RunTriggerCLI      = "cli"
+)
+
+// Profile represents a database backup configuration without exposing raw secrets.
+type Profile struct {
+	ID                    string `json:"id"`
+	Name                  string `json:"name"`
+	Enabled               bool   `json:"enabled"`
+	DBEngine              string `json:"dbEngine"`
+	DBHost                string `json:"dbHost"`
+	DBPort                int    `json:"dbPort"`
+	DBName                string `json:"dbName"`
+	DBUser                string `json:"dbUser"`
+	HasDBPassword         bool   `json:"hasDbPassword"`
+	TransferMode          string `json:"transferMode"`
+	SSHHost               string `json:"sshHost"`
+	SSHPort               int    `json:"sshPort"`
+	SSHUser               string `json:"sshUser"`
+	SSHAuthType           string `json:"sshAuthType"`
+	HasSSHPassword        bool   `json:"hasSshPassword"`
+	SSHKeyPath            string `json:"sshKeyPath"`
+	HasSSHKeyPassphrase   bool   `json:"hasSshKeyPassphrase"`
+	SSHHostKeyFingerprint string `json:"sshHostKeyFingerprint"`
+	SSHRemoteTmp          string `json:"sshRemoteTmp"`
+	LocalDest             string `json:"localDest"`
+	GzipLevel             int    `json:"gzipLevel"`
+	DumpRoutines          bool   `json:"dumpRoutines"`
+	DumpTriggers          bool   `json:"dumpTriggers"`
+	DumpEvents            bool   `json:"dumpEvents"`
+	CronExpr              string `json:"cronExpr"`
+	RunMissedOnStartup    bool   `json:"runMissedOnStartup"`
+	RetentionCount        int    `json:"retentionCount"`
+	TimeoutSeconds        int    `json:"timeoutSeconds"`
+	CreatedAt             string `json:"createdAt"`
+	UpdatedAt             string `json:"updatedAt"`
+}
+
+// ProfileSecrets holds decrypted credentials strictly in memory.
+type ProfileSecrets struct {
+	DBPassword       string `json:"-"`
+	SSHPassword      string `json:"-"`
+	SSHKeyPassphrase string `json:"-"`
+}
+
+// SecretUpdates allows partial updates to profile secrets:
+// nil = leave unchanged, "" = clear stored secret, non-empty = encrypt and replace.
+type SecretUpdates struct {
+	DBPassword       *string `json:"dbPassword,omitempty"`
+	SSHPassword      *string `json:"sshPassword,omitempty"`
+	SSHKeyPassphrase *string `json:"sshKeyPassphrase,omitempty"`
+}
+
+// BackupRun records a single backup execution and its verification status.
+type BackupRun struct {
+	ID           string `json:"id"`
+	ProfileID    string `json:"profileId"`
+	Status       string `json:"status"`
+	Trigger      string `json:"trigger"`
+	TransferMode string `json:"transferMode"`
+	FilePath     string `json:"filePath"`
+	BytesWritten int64  `json:"bytesWritten"`
+	CRCVerified  bool   `json:"crcVerified"`
+	ErrorMessage string `json:"errorMessage"`
+	StartedAt    string `json:"startedAt"`
+	FinishedAt   string `json:"finishedAt"`
+	DurationMs   int64  `json:"durationMs"`
+	PrunedAt     string `json:"prunedAt"`
+}
+
+// AppSettings holds global application configuration persisted in SQLite.
+type AppSettings struct {
+	MaxConcurrentJobs int    `json:"maxConcurrentJobs"`
+	MinFreeDiskGB     int    `json:"minFreeDiskGb"`
+	MysqldumpPath     string `json:"mysqldumpPath"`
+	StartMinimized    bool   `json:"startMinimized"`
+	StartOnLogin      bool   `json:"startOnLogin"`
+}
+
+// DefaultAppSettings returns sensible defaults for global application settings.
+func DefaultAppSettings() AppSettings {
+	return AppSettings{
+		MaxConcurrentJobs: 3,
+		MinFreeDiskGB:     20,
+	}
+}
+
+// ProgressEvent reports real-time progress during backup execution.
+type ProgressEvent struct {
+	RunID          string  `json:"runId"`
+	ProfileID      string  `json:"profileId"`
+	Stage          string  `json:"stage"`
+	BytesWritten   int64   `json:"bytesWritten"`
+	TotalBytes     int64   `json:"totalBytes"`
+	BytesPerSecond float64 `json:"bytesPerSecond"`
+	Message        string  `json:"message"`
+}
+
+// TestStepResult represents the result of one categorized connection test step.
+type TestStepResult struct {
+	Name    string `json:"name"`
+	Passed  bool   `json:"passed"`
+	Message string `json:"message"`
+	Warning string `json:"warning,omitempty"`
+}
+
+// ConnectionTestResult aggregates all connection test step outcomes.
+type ConnectionTestResult struct {
+	Success     bool             `json:"success"`
+	Steps       []TestStepResult `json:"steps"`
+	HostKeyFP   string           `json:"hostKeyFp,omitempty"`
+	DumpBinary  string           `json:"dumpBinary,omitempty"`
+	DumpVersion string           `json:"dumpVersion,omitempty"`
+}
+
+// NewDefaultProfile returns a Profile pre-populated with recommended defaults.
+func NewDefaultProfile() Profile {
+	return Profile{
+		Enabled:            true,
+		DBEngine:           "mysql",
+		DBHost:             "127.0.0.1",
+		DBPort:             3306,
+		TransferMode:       TransferModeSSHStream,
+		SSHPort:            22,
+		SSHAuthType:        SSHAuthPassword,
+		GzipLevel:          3,
+		DumpRoutines:       false,
+		DumpTriggers:       true,
+		DumpEvents:         false,
+		RunMissedOnStartup: true,
+		RetentionCount:     14,
+		TimeoutSeconds:     1800,
+	}
+}

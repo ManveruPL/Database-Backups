@@ -4,6 +4,7 @@ RUN apk add --no-cache \
     openssh-server \
     openssh-sftp-server \
     mysql-client \
+    mariadb-connector-c \
     gzip \
     bash \
   && adduser -D -s /bin/sh backup \

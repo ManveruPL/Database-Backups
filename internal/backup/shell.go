@@ -157,12 +157,16 @@ func BuildDumpArgs(p models.Profile, caps DumpCapabilities) ([]string, error) {
 
 // BuildRemoteProbeCommand probes remote mysqldump / mariadb-dump and gzip availability.
 func BuildRemoteProbeCommand() string {
-	return `if command -v mysqldump >/dev/null 2>&1; then
-  printf 'DUMP_BIN=mysqldump\n'
-  printf 'DUMP_VER='; mysqldump --version 2>&1 | head -n 1
-elif command -v mariadb-dump >/dev/null 2>&1; then
+	return `if command -v mariadb-dump >/dev/null 2>&1; then
   printf 'DUMP_BIN=mariadb-dump\n'
-  printf 'DUMP_VER='; mariadb-dump --version 2>&1 | head -n 1
+  v=$(mariadb-dump --version 2>/dev/null | head -n 1)
+  if [ -z "$v" ]; then v=$(mariadb-dump --version 2>&1 | head -n 1); fi
+  printf 'DUMP_VER=%s\n' "$v"
+elif command -v mysqldump >/dev/null 2>&1; then
+  printf 'DUMP_BIN=mysqldump\n'
+  v=$(mysqldump --version 2>/dev/null | head -n 1)
+  if [ -z "$v" ]; then v=$(mysqldump --version 2>&1 | head -n 1); fi
+  printf 'DUMP_VER=%s\n' "$v"
 else
   printf 'DUMP_BIN=MISSING\n'
 fi

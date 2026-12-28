@@ -1,0 +1,356 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/gzip"
+	"github.com/netivo/db-backup/internal/crypto"
+	"github.com/netivo/db-backup/internal/models"
+	"github.com/netivo/db-backup/internal/storage"
+	"golang.org/x/crypto/ssh"
+)
+
+const testUTF8Payload = "-- MySQL dump 10.13\n" +
+	"CREATE TABLE wp_posts (id INT, content TEXT);\n" +
+	"INSERT INTO wp_posts VALUES (1, 'zażółć gęślą jaźń 🚀🔥✅');\n" +
+	"-- Dump completed on 2026-12-28 21:30:00\n"
+
+// TestMain intercepts GO_WANT_HELPER_PROCESS=1 to emulate mysqldump in Direct mode tests.
+func TestMain(m *testing.M) {
+	if os.Getenv("GO_WANT_HELPER_PROCESS") == "1" {
+		mode := os.Getenv("HELPER_DUMP_MODE")
+		if len(os.Args) > 1 && os.Args[1] == "--version" {
+			fmt.Println("mysqldump  Ver 8.0.36 for Win64 on x86_64")
+			os.Exit(0)
+		}
+		// Ensure password was passed via MYSQL_PWD env var and never in argv.
+		for _, arg := range os.Args[1:] {
+			if strings.Contains(arg, os.Getenv("MYSQL_PWD")) && os.Getenv("MYSQL_PWD") != "" {
+				fmt.Fprintln(os.Stderr, "password leaked in argv!")
+				os.Exit(99)
+			}
+		}
+		switch mode {
+		case "ok":
+			if os.Getenv("MYSQL_PWD") != "s3cr3t!'$" {
+				fmt.Fprintf(os.Stderr, "missing/wrong MYSQL_PWD: %q\n", os.Getenv("MYSQL_PWD"))
+				os.Exit(2)
+			}
+			_, _ = os.Stdout.WriteString(testUTF8Payload)
+			os.Exit(0)
+		case "fail":
+			fmt.Fprintln(os.Stderr, "mysqldump: Got error: 1045: Access denied")
+			os.Exit(2)
+		case "truncated":
+			_, _ = os.Stdout.WriteString("-- MySQL dump\nINSERT INTO t VALUES (1);\n")
+			os.Exit(0)
+		case "hang":
+			time.Sleep(30 * time.Second)
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
+	os.Exit(m.Run())
+}
+
+func newTestEngine(t *testing.T) (*Engine, *storage.Store) {
+	t.Helper()
+	key := make([]byte, crypto.KeySize)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatalf("rand.Read: %v", err)
+	}
+	vault, err := crypto.NewVaultWithKey(key)
+	if err != nil {
+		t.Fatalf("NewVaultWithKey: %v", err)
+	}
+	store, err := storage.Open(":memory:", vault)
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	eng := NewEngine(store)
+	eng.SetKnownHostsPath(filepath.Join(t.TempDir(), "known_hosts"))
+	return eng, store
+}
+
+func assertNoPartFiles(t *testing.T, root string) {
+	t.Helper()
+	_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".part") {
+			t.Errorf("leftover .part file found: %s", path)
+		}
+		return nil
+	})
+}
+
+func decompressFile(t *testing.T, path string) string {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatalf("gzip.NewReader: %v", err)
+	}
+	defer gz.Close()
+	data, err := io.ReadAll(gz)
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	return string(data)
+}
+
+func TestEngineDirectModeEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	eng, store := newTestEngine(t)
+
+	destDir := t.TempDir()
+	testExe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	settings := models.DefaultAppSettings()
+	settings.MysqldumpPath = testExe
+	if err := store.SaveAppSettings(ctx, settings); err != nil {
+		t.Fatalf("SaveAppSettings: %v", err)
+	}
+
+	p := models.NewDefaultProfile()
+	p.Name = "Direct WP"
+	p.TransferMode = models.TransferModeDirect
+	p.DBName = "wp_test"
+	p.DBUser = "wp_user"
+	p.LocalDest = destDir
+	created, err := store.CreateProfile(ctx, &p, models.ProfileSecrets{DBPassword: "s3cr3t!'$"})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	t.Setenv("GO_WANT_HELPER_PROCESS", "1")
+
+	// 1. Happy path with Polish UTF-8 + 4-byte emojis.
+	t.Setenv("HELPER_DUMP_MODE", "ok")
+	runRes, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil)
+	if err != nil {
+		t.Fatalf("RunBackup ok failed: %v", err)
+	}
+	if runRes.Status != models.RunStatusSuccess || !runRes.CRCVerified {
+		t.Fatalf("unexpected success run: %+v", runRes)
+	}
+	if got := decompressFile(t, runRes.FilePath); got != testUTF8Payload {
+		t.Fatalf("decompressed payload mismatch:\ngot:  %q\nwant: %q", got, testUTF8Payload)
+	}
+	assertNoPartFiles(t, destDir)
+
+	// 2. Non-zero exit code -> failed, stderr captured, .part deleted.
+	t.Setenv("HELPER_DUMP_MODE", "fail")
+	runFail, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil)
+	if err == nil || runFail.Status != models.RunStatusFailed {
+		t.Fatalf("expected failed run, got run=%+v err=%v", runFail, err)
+	}
+	if !strings.Contains(runFail.ErrorMessage, "Access denied") {
+		t.Fatalf("expected stderr detail in error message, got: %s", runFail.ErrorMessage)
+	}
+	assertNoPartFiles(t, destDir)
+
+	// 3. Truncated SQL (missing trailer) -> verification fails, .part deleted.
+	t.Setenv("HELPER_DUMP_MODE", "truncated")
+	runTrunc, err := eng.RunBackup(ctx, created.ID, models.RunTriggerCLI, nil)
+	if err == nil || runTrunc.Status != models.RunStatusFailed || runTrunc.CRCVerified {
+		t.Fatalf("expected verification failure, got run=%+v err=%v", runTrunc, err)
+	}
+	assertNoPartFiles(t, destDir)
+
+	// 4. Context cancellation -> cancelled, .part deleted.
+	t.Setenv("HELPER_DUMP_MODE", "hang")
+	cancelCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	runCancel, err := eng.RunBackup(cancelCtx, created.ID, models.RunTriggerCLI, nil)
+	if err == nil || runCancel.Status != models.RunStatusFailed && runCancel.Status != models.RunStatusCancelled {
+		t.Fatalf("expected cancelled/failed run on timeout, got run=%+v err=%v", runCancel, err)
+	}
+	assertNoPartFiles(t, destDir)
+}
+
+func startInProcessSSHServer(t *testing.T, expectedUser, expectedPass, expectedDBPass string) (addr string, hostFP string, gotPTY *bool) {
+	t.Helper()
+	_, hostPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	signer, err := ssh.NewSignerFromKey(hostPriv)
+	if err != nil {
+		t.Fatalf("NewSignerFromKey: %v", err)
+	}
+	hostFP = ssh.FingerprintSHA256(signer.PublicKey())
+
+	var ptyRequested bool
+	gotPTY = &ptyRequested
+
+	cfg := &ssh.ServerConfig{
+		PasswordCallback: func(c ssh.ConnMetadata, pass []byte) (*ssh.Permissions, error) {
+			if c.User() == expectedUser && string(pass) == expectedPass {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("rejected")
+		},
+	}
+	cfg.AddHostKey(signer)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	go func() {
+		for {
+			raw, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				sshConn, chans, reqs, err := ssh.NewServerConn(raw, cfg)
+				if err != nil {
+					return
+				}
+				defer sshConn.Close()
+				go ssh.DiscardRequests(reqs)
+				for newChan := range chans {
+					if newChan.ChannelType() != "session" {
+						_ = newChan.Reject(ssh.UnknownChannelType, "unsupported")
+						continue
+					}
+					ch, requests, err := newChan.Accept()
+					if err != nil {
+						continue
+					}
+					go func() {
+						defer ch.Close()
+						for req := range requests {
+							switch req.Type {
+							case "pty-req":
+								ptyRequested = true
+								_ = req.Reply(false, nil)
+							case "exec":
+								if len(req.Payload) < 4 {
+									_ = req.Reply(false, nil)
+									return
+								}
+								cmdLen := int(req.Payload[0])<<24 | int(req.Payload[1])<<16 | int(req.Payload[2])<<8 | int(req.Payload[3])
+								cmd := string(req.Payload[4 : 4+cmdLen])
+								_ = req.Reply(true, nil)
+
+								if strings.Contains(cmd, "DUMP_BIN=") {
+									_, _ = io.WriteString(ch, "DUMP_BIN=mysqldump\nDUMP_VER=mysqldump Ver 8.0.36\nGZIP_BIN=OK\n")
+								} else if strings.Contains(cmd, "mysqldump") {
+									line, _ := readLineFromReader(ch)
+									if strings.TrimSuffix(line, "\n") != expectedDBPass {
+										_, _ = io.WriteString(ch.Stderr(), "bad db password on stdin")
+										_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, 2})
+										return
+									}
+									var buf bytes.Buffer
+									gw := gzip.NewWriter(&buf)
+									_, _ = gw.Write([]byte(testUTF8Payload))
+									_ = gw.Close()
+									_, _ = ch.Write(buf.Bytes())
+								}
+								_, _ = ch.SendRequest("exit-status", false, []byte{0, 0, 0, 0})
+								return
+							default:
+								_ = req.Reply(false, nil)
+							}
+						}
+					}()
+				}
+			}()
+		}
+	}()
+
+	return ln.Addr().String(), hostFP, gotPTY
+}
+
+func readLineFromReader(r io.Reader) (string, error) {
+	var out []byte
+	buf := make([]byte, 1)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			out = append(out, buf[0])
+			if buf[0] == '\n' {
+				return string(out), nil
+			}
+		}
+		if err != nil {
+			return string(out), err
+		}
+	}
+}
+
+func TestEngineSSHStreamEndToEnd(t *testing.T) {
+	ctx := context.Background()
+	eng, store := newTestEngine(t)
+
+	addr, hostFP, gotPTY := startInProcessSSHServer(t, "backup", "ssh-pass", "db-pass-'$")
+	host, portStr, _ := net.SplitHostPort(addr)
+	var port int
+	_, _ = fmt.Sscanf(portStr, "%d", &port)
+
+	destDir := t.TempDir()
+	p := models.NewDefaultProfile()
+	p.Name = "SSH Stream Site"
+	p.TransferMode = models.TransferModeSSHStream
+	p.DBName = "wp_remote"
+	p.DBUser = "wp_user"
+	p.SSHHost = host
+	p.SSHPort = port
+	p.SSHUser = "backup"
+	p.SSHAuthType = models.SSHAuthPassword
+	p.LocalDest = destDir
+
+	created, err := store.CreateProfile(ctx, &p, models.ProfileSecrets{
+		DBPassword:  "db-pass-'$",
+		SSHPassword: "ssh-pass",
+	})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	runRes, err := eng.RunBackup(ctx, created.ID, models.RunTriggerManual, nil)
+	if err != nil {
+		t.Fatalf("RunBackup ssh_stream failed: %v", err)
+	}
+	if runRes.Status != models.RunStatusSuccess || !runRes.CRCVerified {
+		t.Fatalf("unexpected run result: %+v", runRes)
+	}
+	if *gotPTY {
+		t.Fatal("SSH stream session must NEVER request a PTY")
+	}
+	if got := decompressFile(t, runRes.FilePath); got != testUTF8Payload {
+		t.Fatalf("decompressed SSH stream payload mismatch:\ngot:  %q\nwant: %q", got, testUTF8Payload)
+	}
+
+	// Verify TOFU fingerprint was persisted to SQLite.
+	after, err := store.GetProfile(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetProfile: %v", err)
+	}
+	if after.SSHHostKeyFingerprint != hostFP {
+		t.Fatalf("expected pinned fingerprint %s, got %s", hostFP, after.SSHHostKeyFingerprint)
+	}
+	assertNoPartFiles(t, destDir)
+}

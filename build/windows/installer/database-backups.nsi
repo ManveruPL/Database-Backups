@@ -1,7 +1,7 @@
 Unicode true
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1"
+  !define APP_VERSION "0.1.1"
 !endif
 !ifndef BIN_DIR
   !define BIN_DIR "..\..\bin"
@@ -39,7 +39,7 @@ InstallDirRegKey HKLM "${UNINSTALL_KEY}" "InstallLocation"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "0.1.0.0"
+VIProductVersion "0.1.1.0"
 VIAddVersionKey "ProductName" "${APP_NAME}"
 VIAddVersionKey "CompanyName" "${APP_PUBLISHER}"
 VIAddVersionKey "FileDescription" "${APP_NAME} Installer"

@@ -14,7 +14,8 @@ import (
 	"github.com/ManveruPL/Database-Backups/internal/models"
 )
 
-func categorizeSSHError(err error) string {
+// CategorizeSSHError formats common SSH connection, auth, and host-key errors for users.
+func CategorizeSSHError(err error) string {
 	var mismatch *HostKeyMismatchError
 	if errors.As(err, &mismatch) {
 		return mismatch.Error()
@@ -57,7 +58,7 @@ func TestConnection(
 		// Step 1: SSH connectivity & auth
 		conn, err := DialSSH(ctx, p, secrets, hkOpts)
 		if err != nil {
-			addStep(models.TestStepResult{Name: "ssh", Passed: false, Message: categorizeSSHError(err)})
+			addStep(models.TestStepResult{Name: "ssh", Passed: false, Message: CategorizeSSHError(err)})
 			return res
 		}
 		defer conn.Close()
@@ -161,7 +162,7 @@ func TestConnection(
 				"-N", "-B", "-e", "SELECT 1;",
 				p.DBName,
 			)
-			cmd.Env = envWithMySQLPassword(secrets.DBPassword)
+			cmd.Env = EnvWithMySQLPassword(secrets.DBPassword)
 			outBuf := &boundedBuffer{max: 4096}
 			errBuf := &boundedBuffer{max: maxStderrBytes}
 			cmd.Stdout = outBuf

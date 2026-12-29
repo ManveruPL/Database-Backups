@@ -54,7 +54,9 @@ func probeLocalDumpBinary(ctx context.Context, binPath string) DumpCapabilities 
 	return ParseDumpVersion(binPath, string(out))
 }
 
-func envWithMySQLPassword(pw string) []string {
+// EnvWithMySQLPassword returns os.Environ() with any existing MYSQL_PWD removed
+// and the supplied password set when non-empty.
+func EnvWithMySQLPassword(pw string) []string {
 	base := os.Environ()
 	out := make([]string, 0, len(base)+1)
 	for _, kv := range base {
@@ -112,7 +114,7 @@ func runDirect(
 	}
 
 	cmd := exec.CommandContext(ctx, binPath, args...)
-	cmd.Env = envWithMySQLPassword(secrets.DBPassword)
+	cmd.Env = EnvWithMySQLPassword(secrets.DBPassword)
 	errBuf := &boundedBuffer{max: maxStderrBytes}
 	cmd.Stderr = errBuf
 	stdout, err := cmd.StdoutPipe()

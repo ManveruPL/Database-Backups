@@ -4,6 +4,37 @@ All notable changes to **Database Backups** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3] - 2026-12-29
+
+### Added
+- **Two-level backup verification (`internal/restore`)**:
+  - **Level 1 — Offline Deep Verification**: Streams `.sql.gz` and plain `.sql` files without writing uncompressed SQL to disk or buffering multi-MB `INSERT` lines (`bufio.Reader.ReadSlice('\n')`), validating gzip magic/CRC32/ISIZE trailers, `-- Dump completed on ` trailer, header/source DB metadata, table list & count, statement counts (`INSERT`, `VIEW`, `TRIGGER`, `ROUTINE`), and compatibility flags (`DEFINER=`, MariaDB sandbox header, `GTID_PURGED` / `SQL_LOG_BIN`).
+  - **Level 2 — Live Sandbox Test-Restore**: Imports a verified dump into either an isolated temporary database (`netivo_test_<id>`) on a saved profile/server or an ephemeral local Docker container (`mysql:8.0`, `mysql:8.4`, `mariadb:10.11`, `mariadb:11.4`, or custom image), verifies imported table counts, and tears down the sandbox automatically (with optional keep-for-inspection toggle).
+- **Cross-server database restore engine**:
+  - Restore any unpruned successful backup run or arbitrary `.sql.gz` / `.sql` file on disk to the **Original Profile**, **Another Saved Profile**, or an ad-hoc **Custom Server** (custom credentials stay strictly in memory and are never persisted to SQLite).
+  - Supports **SSH Stream**, **SSH + SFTP Upload**, and **Direct MySQL** transfer modes using remote `0600` temporary `--defaults-extra-file` option files (never mixing DB passwords into SQL stdin or `argv`) and portable POSIX FD 3 exit-status capture.
+- **Streaming SQL compatibility filters**:
+  - Strip `DEFINER=` clauses (including standalone `/*!50017 DEFINER=...*/` trigger comments) and rewrite `SQL SECURITY DEFINER` → `SQL SECURITY INVOKER`.
+  - Strip MariaDB sandbox mode header (`/*!999999\- enable the sandbox mode */`).
+  - Strip single- and multi-line `GTID_PURGED` / `SQL_LOG_BIN` statements for non-`SUPER` and shared-hosting accounts.
+- **Pre-restore safeguards & audit trail**:
+  - Categorized pre-flight target check (`ssh`, `tools`, `mysql` version/MariaDB detection, `target_db` existence & table count, compatibility hints).
+  - Optional target preparation (`Create DB if missing`, `Drop existing tables/views`).
+  - Optional **safety backup before overwrite** (runs before acquiring the restore profile lock; aborts restore if safety backup fails).
+  - Cross-process profile lock integration, typed target database name confirmation, and explicit override (`force`) for invalid/truncated source files.
+  - **SQLite schema migration v4** adding `restore_runs` audit logging with crash recovery in `RecoverStaleRuns`.
+- **CLI restore & verification commands**:
+  - `dbbackup-cli verify <file-or-run-id> [--live-profile <id-or-name>] [--docker-image <img:tag>] [--keep-test-db]`
+  - `dbbackup-cli restore <file-or-run-id> (--to-profile ... | --db-host ... --db-name ... --db-user ...) [--mode ...] [--strip-definer] [--strip-sandbox] [--strip-gtid] [--create-db] [--drop-tables] [--safety-backup] [--yes]` (also supports `DBBACKUP_DB_PASS`, `DBBACKUP_SSH_PASS`, and `DBBACKUP_SSH_KEY_PASS` env vars).
+  - `dbbackup-cli restore-history [--limit N]`
+- **Desktop UI verification & restore workflows**:
+  - **Verify / Restore File** button in the header for arbitrary backup files on disk.
+  - **`BackupVerifyModal`** with Level 1 results, collapsible detected table list, Level 2 sandbox runner (Saved Profile temp DB or local Docker), live progress, and handoff into the restore wizard.
+  - 3-step **`RestoreWizardModal`** (Source & Verify → Target Server + connection test → Compatibility Filters, Safeguards, typed DB confirmation & live progress/cancel).
+  - Per-run **Verify** / **Restore** actions and a **Verify / Restore** history view toggle in Run History.
+  - Wails IPC methods `InspectBackup`, `TestRestoreTarget`, `StartTestRestore`, `StartRestore`, `CancelRestore`, `GetRestoreHistory`, and live `restore:progress` / `restore:completed` events.
+- **Docker integration tests** covering Level 1 inspection (including `DEFINER` views & triggers), Level 2 temp-DB sandbox verification and teardown, cross-user restore with special-character passwords across `ssh_stream` and `ssh_sftp`, byte-identical UTF-8/emoji/binary rows, and mid-restore cancellation cleanup.
+
 ## [0.2] - 2026-12-29
 
 ### Added

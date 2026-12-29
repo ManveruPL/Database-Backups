@@ -328,3 +328,133 @@ type NotificationChannelResult struct {
 	Success bool   `json:"success"`
 	Message string `json:"message"`
 }
+
+// Restore operation constants matching the CHECK constraint in the restore_runs table.
+const (
+	RestoreOpVerifyFile  = "verify_file"
+	RestoreOpTestRestore = "test_restore"
+	RestoreOpRestore     = "restore"
+)
+
+// Restore target mode constants.
+const (
+	RestoreTargetOriginal = "original"
+	RestoreTargetProfile  = "profile"
+	RestoreTargetCustom   = "custom"
+)
+
+// RestoreTarget describes where a restore or live test-restore runs without storing secrets.
+type RestoreTarget struct {
+	Mode                  string `json:"mode"`
+	ProfileID             string `json:"profileId,omitempty"`
+	TransferMode          string `json:"transferMode,omitempty"`
+	DBHost                string `json:"dbHost,omitempty"`
+	DBPort                int    `json:"dbPort,omitempty"`
+	DBName                string `json:"dbName,omitempty"`
+	DBUser                string `json:"dbUser,omitempty"`
+	SSHHost               string `json:"sshHost,omitempty"`
+	SSHPort               int    `json:"sshPort,omitempty"`
+	SSHUser               string `json:"sshUser,omitempty"`
+	SSHAuthType           string `json:"sshAuthType,omitempty"`
+	SSHKeyPath            string `json:"sshKeyPath,omitempty"`
+	SSHHostKeyFingerprint string `json:"sshHostKeyFingerprint,omitempty"`
+	SSHRemoteTmp          string `json:"sshRemoteTmp,omitempty"`
+}
+
+// RestoreTargetSecrets holds in-memory credentials for an ad-hoc custom restore target.
+// These are strictly transient and are never persisted to SQLite or written to logs.
+type RestoreTargetSecrets struct {
+	DBPassword       string `json:"dbPassword,omitempty"`
+	SSHPassword      string `json:"sshPassword,omitempty"`
+	SSHKeyPassphrase string `json:"sshKeyPassphrase,omitempty"`
+}
+
+// RestoreOptions configures compatibility filters, target prep, and safety guards.
+type RestoreOptions struct {
+	TransferMode        string `json:"transferMode,omitempty"`
+	StripDefiner        bool   `json:"stripDefiner"`
+	StripMariaDBSandbox bool   `json:"stripMariadbSandbox"`
+	StripGTID           bool   `json:"stripGtid"`
+	CreateDBIfMissing   bool   `json:"createDbIfMissing"`
+	DropExistingTables  bool   `json:"dropExistingTables"`
+	TakeSafetyBackup    bool   `json:"takeSafetyBackup"`
+	KeepTestDB          bool   `json:"keepTestDb"`
+	DockerImage         string `json:"dockerImage,omitempty"`
+	ConfirmDBName       string `json:"confirmDbName,omitempty"`
+}
+
+// RestoreRequest carries the inputs for target checks, live test-restores, and restores.
+type RestoreRequest struct {
+	SourceRunID    string               `json:"sourceRunId,omitempty"`
+	SourceFilePath string               `json:"sourceFilePath,omitempty"`
+	Target         RestoreTarget        `json:"target"`
+	TargetSecrets  RestoreTargetSecrets `json:"targetSecrets"`
+	Options        RestoreOptions       `json:"options"`
+}
+
+// BackupInspectResult reports Level 1 offline verification and SQL structure inspection results.
+type BackupInspectResult struct {
+	FilePath          string   `json:"filePath"`
+	IsGzip            bool     `json:"isGzip"`
+	CompressedBytes   int64    `json:"compressedBytes"`
+	UncompressedBytes int64    `json:"uncompressedBytes"`
+	TrailerFound      bool     `json:"trailerFound"`
+	SourceHeader      string   `json:"sourceHeader"`
+	SourceDBName      string   `json:"sourceDbName"`
+	TableCount        int      `json:"tableCount"`
+	Tables            []string `json:"tables"`
+	InsertCount       int      `json:"insertCount"`
+	ViewCount         int      `json:"viewCount"`
+	TriggerCount      int      `json:"triggerCount"`
+	RoutineCount      int      `json:"routineCount"`
+	HasDefiner        bool     `json:"hasDefiner"`
+	HasMariaDBSandbox bool     `json:"hasMariadbSandbox"`
+	HasGTIDPurged     bool     `json:"hasGtidPurged"`
+	Warnings          []string `json:"warnings"`
+	Valid             bool     `json:"valid"`
+	Error             string   `json:"error,omitempty"`
+}
+
+// RestoreTargetCheckResult aggregates pre-flight check outcomes for a restore target.
+type RestoreTargetCheckResult struct {
+	Success        bool             `json:"success"`
+	TargetExists   bool             `json:"targetExists"`
+	ExistingTables int              `json:"existingTables"`
+	ServerVersion  string           `json:"serverVersion"`
+	IsMariaDB      bool             `json:"isMariadb"`
+	HostKeyFP      string           `json:"hostKeyFp,omitempty"`
+	Steps          []TestStepResult `json:"steps"`
+}
+
+// RestoreProgressEvent reports real-time progress during test-restore or restore operations.
+type RestoreProgressEvent struct {
+	RestoreID      string  `json:"restoreId"`
+	Operation      string  `json:"operation"`
+	Stage          string  `json:"stage"`
+	BytesProcessed int64   `json:"bytesProcessed"`
+	TotalBytes     int64   `json:"totalBytes"`
+	BytesPerSecond float64 `json:"bytesPerSecond"`
+	Message        string  `json:"message"`
+}
+
+// RestoreRun records an audit entry for a verify_file, test_restore, or restore operation.
+type RestoreRun struct {
+	ID                 string   `json:"id"`
+	Operation          string   `json:"operation"`
+	SourceRunID        string   `json:"sourceRunId"`
+	SourceProfileID    string   `json:"sourceProfileId"`
+	SourceFilePath     string   `json:"sourceFilePath"`
+	TargetProfileID    string   `json:"targetProfileId"`
+	TargetLabel        string   `json:"targetLabel"`
+	TargetTransferMode string   `json:"targetTransferMode"`
+	Status             string   `json:"status"`
+	Trigger            string   `json:"trigger"`
+	SafetyBackupRunID  string   `json:"safetyBackupRunId"`
+	BytesProcessed     int64    `json:"bytesProcessed"`
+	TablesCount        int      `json:"tablesCount"`
+	Warnings           []string `json:"warnings"`
+	ErrorMessage       string   `json:"errorMessage"`
+	StartedAt          string   `json:"startedAt"`
+	FinishedAt         string   `json:"finishedAt"`
+	DurationMs         int64    `json:"durationMs"`
+}

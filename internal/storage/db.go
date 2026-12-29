@@ -216,7 +216,7 @@ func (s *Store) DB() *sql.DB {
 	return s.db
 }
 
-// RecoverStaleRuns marks any leftover 'running' backup_runs rows as 'failed'
+// RecoverStaleRuns marks any leftover 'running' backup_runs and restore_runs rows as 'failed'
 // (for example after an unexpected crash or power loss).
 func (s *Store) RecoverStaleRuns(ctx context.Context) (int64, error) {
 	now := time.Now().UTC().Format(time.RFC3339)
@@ -235,7 +235,23 @@ func (s *Store) RecoverStaleRuns(ctx context.Context) (int64, error) {
 		return 0, fmt.Errorf("storage: recover stale runs: %w", err)
 	}
 	n, _ := res.RowsAffected()
-	return n, nil
+
+	rRes, err := s.db.ExecContext(ctx, `
+		UPDATE restore_runs
+		SET status = 'failed',
+		    error_message = CASE
+		        WHEN error_message IS NULL OR error_message = '' THEN 'Restore/verification interrupted by application shutdown or crash'
+		        ELSE error_message
+		    END,
+		    finished_at = ?
+		WHERE status = 'running'`,
+		now,
+	)
+	if err != nil {
+		return n, fmt.Errorf("storage: recover stale restore runs: %w", err)
+	}
+	rn, _ := rRes.RowsAffected()
+	return n + rn, nil
 }
 
 type migration struct {
@@ -330,6 +346,34 @@ ALTER TABLE profiles ADD COLUMN retention_gfs_json TEXT NOT NULL DEFAULT '';
 UPDATE profiles SET auto_cleanup = 0 WHERE retention_count = 0;
 
 ALTER TABLE backup_runs ADD COLUMN pruned_reason TEXT NOT NULL DEFAULT '';
+`,
+	},
+	{
+		version: 4,
+		sql: `
+CREATE TABLE IF NOT EXISTS restore_runs (
+	id TEXT PRIMARY KEY,
+	operation TEXT NOT NULL CHECK (operation IN ('verify_file','test_restore','restore')),
+	source_run_id TEXT NOT NULL DEFAULT '',
+	source_profile_id TEXT NOT NULL DEFAULT '',
+	source_file_path TEXT NOT NULL,
+	target_profile_id TEXT NOT NULL DEFAULT '',
+	target_label TEXT NOT NULL DEFAULT '',
+	target_transfer_mode TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL CHECK (status IN ('running','success','failed','cancelled')),
+	trigger TEXT NOT NULL CHECK (trigger IN ('manual','cli')),
+	safety_backup_run_id TEXT NOT NULL DEFAULT '',
+	bytes_processed INTEGER NOT NULL DEFAULT 0,
+	tables_count INTEGER NOT NULL DEFAULT 0,
+	warnings_json TEXT NOT NULL DEFAULT '[]',
+	error_message TEXT NOT NULL DEFAULT '',
+	started_at TEXT NOT NULL,
+	finished_at TEXT NOT NULL DEFAULT '',
+	duration_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_restore_runs_started
+	ON restore_runs(started_at DESC);
 `,
 	},
 }

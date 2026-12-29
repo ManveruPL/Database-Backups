@@ -277,3 +277,103 @@ func TestSchedulerReloadAndNextRun(t *testing.T) {
 		t.Fatal("expected non-nil NextRun after Reload")
 	}
 }
+
+func TestSchedulerCleanupSweepRegistrationAndOverlapGuard(t *testing.T) {
+	ctx := context.Background()
+	store := openSchedulerTestStore(t)
+
+	// Enable cleanup sweep with valid cron.
+	settings := models.DefaultAppSettings()
+	settings.AutoCleanupSweepEnabled = true
+	settings.CleanupCron = "30 4 * * *"
+	if err := store.SaveAppSettings(ctx, settings); err != nil {
+		t.Fatalf("SaveAppSettings: %v", err)
+	}
+
+	// Create a profile so PruneAllProfiles calls TryLock.
+	p := models.NewDefaultProfile()
+	p.Name = "Cleanup Site"
+	p.TransferMode = models.TransferModeDirect
+	p.DBName = "wp_clean"
+	p.DBUser = "u"
+	p.LocalDest = t.TempDir()
+	if _, err := store.CreateProfile(ctx, &p, models.ProfileSecrets{}); err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+
+	lockEntered := make(chan struct{}, 2)
+	releaseLock := make(chan struct{})
+	done := make(chan *models.PruneSummary, 2)
+	var sweepCalls atomic.Int32
+
+	s := New(store, &mockRunner{}, Callbacks{
+		OnCleanupCompleted: func(summary *models.PruneSummary, err error) {
+			if err != nil {
+				t.Errorf("unexpected cleanup error: %v", err)
+			}
+			done <- summary
+		},
+	}, WithProfileLocker(func(string) (func(), bool) {
+		sweepCalls.Add(1)
+		lockEntered <- struct{}{}
+		<-releaseLock
+		return func() {}, true
+	}))
+
+	if err := s.Start(ctx, false); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer s.Stop()
+
+	if next := s.NextCleanupRun(); next == nil || next.IsZero() {
+		t.Fatal("expected non-nil NextCleanupRun when cleanup sweep enabled")
+	}
+
+	// Disable cleanup sweep and reload -> entry must be removed.
+	settings.AutoCleanupSweepEnabled = false
+	if err := store.SaveAppSettings(ctx, settings); err != nil {
+		t.Fatalf("SaveAppSettings disable: %v", err)
+	}
+	if err := s.Reload(ctx); err != nil {
+		t.Fatalf("Reload disable: %v", err)
+	}
+	if next := s.NextCleanupRun(); next != nil {
+		t.Fatalf("expected nil NextCleanupRun when disabled, got %v", next)
+	}
+
+	// Empty cron expression -> entry must stay unregistered.
+	settings.AutoCleanupSweepEnabled = true
+	settings.CleanupCron = "   "
+	if err := store.SaveAppSettings(ctx, settings); err != nil {
+		t.Fatalf("SaveAppSettings empty cron: %v", err)
+	}
+	if err := s.Reload(ctx); err != nil {
+		t.Fatalf("Reload empty cron: %v", err)
+	}
+	if next := s.NextCleanupRun(); next != nil {
+		t.Fatalf("expected nil NextCleanupRun for empty cron, got %v", next)
+	}
+
+	// Overlap guard: first sweep holds lock, second concurrent sweep must be skipped.
+	if !s.RunCleanupNow() {
+		t.Fatal("expected first RunCleanupNow to start")
+	}
+	select {
+	case <-lockEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cleanup sweep to enter TryLock")
+	}
+	if s.RunCleanupNow() {
+		t.Fatal("expected overlapping RunCleanupNow to return false")
+	}
+
+	close(releaseLock)
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for cleanup sweep to finish")
+	}
+	if got := sweepCalls.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 sweep call, got %d", got)
+	}
+}

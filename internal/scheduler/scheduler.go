@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/ManveruPL/Database-Backups/internal/retention"
 	"github.com/ManveruPL/Database-Backups/internal/storage"
 	"github.com/robfig/cron/v3"
 )
@@ -24,13 +26,21 @@ type BackupRunner interface {
 
 // Callbacks receives lifecycle notifications from the Scheduler.
 type Callbacks struct {
-	OnProgress        func(ev models.ProgressEvent)
-	OnCompleted       func(profileID string, run *models.BackupRun, err error)
-	OnScheduleUpdated func()
+	OnProgress         func(ev models.ProgressEvent)
+	OnCompleted        func(profileID string, run *models.BackupRun, err error)
+	OnScheduleUpdated  func()
+	OnCleanupCompleted func(summary *models.PruneSummary, err error)
 }
 
 // Option configures a Scheduler instance.
 type Option func(*Scheduler)
+
+// WithProfileLocker injects a non-blocking cross-process profile lock helper for cleanup sweeps.
+func WithProfileLocker(fn func(profileID string) (release func(), ok bool)) Option {
+	return func(s *Scheduler) {
+		s.tryLock = fn
+	}
+}
 
 // WithLocation sets the timezone location used for cron evaluation.
 func WithLocation(loc *time.Location) Option {
@@ -126,17 +136,20 @@ type Scheduler struct {
 	loc          *time.Location
 	now          func() time.Time
 	wakeInterval time.Duration
+	tryLock      func(profileID string) (release func(), ok bool)
 
-	limiter *concurrencyLimiter
+	limiter        *concurrencyLimiter
+	cleanupRunning atomic.Bool
 
-	mu         sync.Mutex
-	cron       *cron.Cron
-	entryByID  map[string]cron.EntryID
-	activeJobs map[string]context.CancelFunc
-	baseCtx    context.Context
-	baseCancel context.CancelFunc
-	started    bool
-	wg         sync.WaitGroup
+	mu             sync.Mutex
+	cron           *cron.Cron
+	entryByID      map[string]cron.EntryID
+	cleanupEntryID cron.EntryID
+	activeJobs     map[string]context.CancelFunc
+	baseCtx        context.Context
+	baseCancel     context.CancelFunc
+	started        bool
+	wg             sync.WaitGroup
 }
 
 // New constructs a Scheduler using store, runner, and optional callbacks/options.
@@ -209,6 +222,10 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 		s.cron.Remove(eid)
 	}
 	s.entryByID = make(map[string]cron.EntryID, len(profiles))
+	if s.cleanupEntryID != 0 {
+		s.cron.Remove(s.cleanupEntryID)
+		s.cleanupEntryID = 0
+	}
 
 	for _, p := range profiles {
 		if !p.Enabled {
@@ -227,12 +244,84 @@ func (s *Scheduler) Reload(ctx context.Context) error {
 		}
 		s.entryByID[profileID] = eid
 	}
+
+	if settings.AutoCleanupSweepEnabled {
+		cleanupExpr := strings.TrimSpace(settings.CleanupCron)
+		if cleanupExpr != "" {
+			if eid, addErr := s.cron.AddFunc(cleanupExpr, s.runCleanupSweep); addErr == nil {
+				s.cleanupEntryID = eid
+			}
+		}
+	}
 	s.mu.Unlock()
 
 	if s.cb.OnScheduleUpdated != nil {
 		s.cb.OnScheduleUpdated()
 	}
 	return nil
+}
+
+// NextCleanupRun returns the next scheduled global cleanup sweep time, or nil if disabled.
+func (s *Scheduler) NextCleanupRun() *time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cleanupEntryID == 0 {
+		return nil
+	}
+	entry := s.cron.Entry(s.cleanupEntryID)
+	if entry.ID == 0 || entry.Next.IsZero() {
+		return nil
+	}
+	t := entry.Next
+	return &t
+}
+
+// RunCleanupNow triggers an asynchronous global cleanup sweep unless one is already running.
+// Returns true if the sweep was started.
+func (s *Scheduler) RunCleanupNow() bool {
+	return s.startCleanupSweep()
+}
+
+func (s *Scheduler) runCleanupSweep() {
+	s.startCleanupSweep()
+}
+
+func (s *Scheduler) startCleanupSweep() bool {
+	if !s.cleanupRunning.CompareAndSwap(false, true) {
+		return false
+	}
+
+	s.mu.Lock()
+	if !s.started {
+		s.mu.Unlock()
+		s.cleanupRunning.Store(false)
+		return false
+	}
+	parent := s.baseCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+
+	go func() {
+		defer s.wg.Done()
+		defer s.cleanupRunning.Store(false)
+
+		ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
+		defer cancel()
+
+		summary, err := retention.PruneAllProfiles(ctx, s.store, retention.PruneOptions{
+			DryRun:               false,
+			RequireLatestSuccess: false,
+			Now:                  s.now(),
+			TryLock:              s.tryLock,
+		})
+		if s.cb.OnCleanupCompleted != nil {
+			s.cb.OnCleanupCompleted(summary, err)
+		}
+	}()
+	return true
 }
 
 // Stop halts cron scheduling, cancels active/queued jobs, and waits for all workers to finish.

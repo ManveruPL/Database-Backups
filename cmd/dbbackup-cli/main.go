@@ -17,6 +17,7 @@ import (
 	"github.com/ManveruPL/Database-Backups/internal/crypto"
 	"github.com/ManveruPL/Database-Backups/internal/models"
 	"github.com/ManveruPL/Database-Backups/internal/notify"
+	"github.com/ManveruPL/Database-Backups/internal/retention"
 	"github.com/ManveruPL/Database-Backups/internal/scheduler"
 	"github.com/ManveruPL/Database-Backups/internal/storage"
 	"github.com/ManveruPL/Database-Backups/internal/version"
@@ -73,6 +74,8 @@ func run(args []string) int {
 		return cmdTest(ctx, store, eng, cmdArgs)
 	case "run":
 		return cmdRun(ctx, store, eng, cmdArgs)
+	case "prune":
+		return cmdPrune(ctx, store, cmdArgs)
 	case "profile":
 		return cmdProfile(ctx, store, cmdArgs)
 	case "history":
@@ -114,6 +117,7 @@ Commands:
   list                          List all configured backup profiles
   test <profile>                Run categorized connection tests for a profile (ID or name)
   run <profile> | --all         Execute backup for a profile (or all enabled profiles)
+  prune [--profile P] [--dry-run] Preview or delete expired backups by retention policy
   profile add [flags]           Add a new backup profile
   profile delete <profile>      Delete a backup profile (ID or name)
   history [profile] [--limit N] Show recent backup run history
@@ -386,7 +390,13 @@ func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int
 	events := fs.Bool("events", def.DumpEvents, "Include --events")
 	cronExpr := fs.String("cron", "", "Optional cron schedule expression")
 	runMissed := fs.Bool("run-missed", def.RunMissedOnStartup, "Run overdue scheduled backup on startup/wake")
-	retention := fs.Int("retention", def.RetentionCount, "Keep last N successful backups (0 = keep all)")
+	autoCleanup := fs.Bool("auto-cleanup", def.AutoCleanup, "Enable automatic retention cleanup")
+	retentionMode := fs.String("retention-mode", def.RetentionMode, "Retention mode: days, count, both, or gfs")
+	retentionDays := fs.Int("retention-days", def.RetentionDays, "Keep backups up to N days old (0 = unlimited)")
+	retentionCount := fs.Int("retention-count", def.RetentionCount, "Keep last N verified backups (0 = unlimited)")
+	retentionMinKeep := fs.Int("retention-min-keep", def.RetentionMinKeep, "Minimum verified backups to always keep")
+	retentionGFSStr := fs.String("retention-gfs", "", "GFS tiers as daily,weekly,monthly (e.g. 7,4,6)")
+	retentionLegacy := fs.Int("retention", def.RetentionCount, "Legacy alias: sets retention-mode=count and retention-count=N")
 	sizeWarnPct := fs.Int("size-warn-pct", def.SizeChangeWarnPercent, "Warn on ±% size change vs recent backups (0 = disabled)")
 	timeout := fs.Int("timeout", def.TimeoutSeconds, "Backup timeout in seconds")
 
@@ -397,6 +407,11 @@ func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return 1
 	}
+
+	explicit := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) {
+		explicit[f.Name] = true
+	})
 
 	p := def
 	p.Name = *name
@@ -418,7 +433,30 @@ func cmdProfileAdd(ctx context.Context, store *storage.Store, args []string) int
 	p.DumpEvents = *events
 	p.CronExpr = *cronExpr
 	p.RunMissedOnStartup = *runMissed
-	p.RetentionCount = *retention
+	p.AutoCleanup = *autoCleanup
+	p.RetentionMode = strings.TrimSpace(*retentionMode)
+	p.RetentionDays = *retentionDays
+	p.RetentionCount = *retentionCount
+	p.RetentionMinKeep = *retentionMinKeep
+	if explicit["retention"] {
+		if !explicit["retention-mode"] {
+			p.RetentionMode = models.RetentionModeCount
+		}
+		if !explicit["retention-count"] {
+			p.RetentionCount = *retentionLegacy
+		}
+		if *retentionLegacy == 0 && !explicit["auto-cleanup"] {
+			p.AutoCleanup = false
+		}
+	}
+	if strings.TrimSpace(*retentionGFSStr) != "" {
+		gfs, gErr := parseRetentionGFS(*retentionGFSStr)
+		if gErr != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", gErr)
+			return 2
+		}
+		p.RetentionGFS = gfs
+	}
 	p.SizeChangeWarnPercent = *sizeWarnPct
 	p.TimeoutSeconds = *timeout
 
@@ -521,9 +559,25 @@ func cmdDaemon(ctx context.Context, store *storage.Store, eng *backup.Engine, ar
 					(time.Duration(runRes.DurationMs) * time.Millisecond).Round(time.Millisecond))
 			}
 		},
+		OnCleanupCompleted: func(summary *models.PruneSummary, err error) {
+			if err != nil {
+				logMsg("cleanup sweep FAILED: %v", err)
+				return
+			}
+			if summary != nil {
+				logMsg("cleanup sweep OK deleted=%d missing=%d reclaimed=%s",
+					summary.TotalDeleted, summary.TotalMissing, formatBytes(summary.TotalReclaimedBytes))
+			}
+		},
 	}
 
-	sched := scheduler.New(store, eng, cb)
+	sched := scheduler.New(store, eng, cb, scheduler.WithProfileLocker(func(profileID string) (func(), bool) {
+		lock, err := backup.TryAcquireProfileLock(store.LockDir(), profileID)
+		if err != nil {
+			return nil, false
+		}
+		return func() { _ = lock.Release() }, true
+	}))
 	if err := sched.Start(ctx, !*noCatchUp); err != nil {
 		fmt.Fprintf(os.Stderr, "error: start scheduler: %v\n", err)
 		return 1
@@ -598,6 +652,113 @@ func cmdNotify(ctx context.Context, store *storage.Store, args []string) int {
 		fmt.Printf("  [%s] %s: %s\n", status, r.Channel, r.Message)
 	}
 	return exitCode
+}
+
+func cmdPrune(ctx context.Context, store *storage.Store, args []string) int {
+	fs := flag.NewFlagSet("prune", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	profileKey := fs.String("profile", "", "Optional profile ID or name to prune (default: all profiles)")
+	dryRun := fs.Bool("dry-run", false, "Preview candidate removals without deleting files or updating SQLite")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	opts := retention.PruneOptions{
+		DryRun:               *dryRun,
+		RequireLatestSuccess: false,
+		Now:                  time.Now(),
+		TryLock: func(profileID string) (func(), bool) {
+			lock, err := backup.TryAcquireProfileLock(store.LockDir(), profileID)
+			if err != nil {
+				return nil, false
+			}
+			return func() { _ = lock.Release() }, true
+		},
+	}
+
+	var summary *models.PruneSummary
+	if strings.TrimSpace(*profileKey) != "" {
+		p, err := store.GetProfileByIDOrName(ctx, strings.TrimSpace(*profileKey))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: profile %q: %v\n", *profileKey, err)
+			return 1
+		}
+		ps, err := retention.PruneProfile(ctx, store, *p, opts)
+		if err != nil {
+			ps.Errors = append(ps.Errors, err.Error())
+		}
+		summary = &models.PruneSummary{
+			DryRun:              *dryRun,
+			Profiles:            []models.PruneProfileSummary{ps},
+			TotalDeleted:        ps.DeletedCount,
+			TotalMissing:        ps.MissingCount,
+			TotalReclaimedBytes: ps.ReclaimedBytes,
+			CompletedAt:         opts.Now.UTC().Format(time.RFC3339),
+		}
+	} else {
+		var err error
+		summary, err = retention.PruneAllProfiles(ctx, store, opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			return 1
+		}
+	}
+
+	var candidates []models.PruneCandidate
+	hasErrors := false
+	for _, ps := range summary.Profiles {
+		if ps.Skipped {
+			fmt.Printf("Skipped %q: %s\n", ps.ProfileName, ps.SkipReason)
+		}
+		for _, errMsg := range ps.Errors {
+			hasErrors = true
+			fmt.Fprintf(os.Stderr, "error [%s]: %s\n", ps.ProfileName, errMsg)
+		}
+		candidates = append(candidates, ps.Candidates...)
+	}
+
+	if len(candidates) > 0 {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "PROFILE\tSTARTED\tSIZE\tREASON\tFILE")
+		for _, c := range candidates {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
+				c.ProfileName, c.StartedAt, formatBytes(c.BytesWritten), c.Reason, c.FilePath)
+		}
+		_ = tw.Flush()
+	}
+
+	if *dryRun {
+		fmt.Printf("Dry-run: %d candidate(s), %d missing on disk, %s reclaimable\n",
+			len(candidates), summary.TotalMissing, formatBytes(summary.TotalReclaimedBytes))
+	} else {
+		fmt.Printf("Cleanup complete: %d deleted, %d missing on disk, %s reclaimed\n",
+			summary.TotalDeleted, summary.TotalMissing, formatBytes(summary.TotalReclaimedBytes))
+	}
+
+	if hasErrors {
+		return 1
+	}
+	return 0
+}
+
+func parseRetentionGFS(raw string) (*models.RetentionGFS, error) {
+	parts := strings.Split(strings.TrimSpace(raw), ",")
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("invalid --retention-gfs %q (expected daily,weekly,monthly e.g. 7,4,6)", raw)
+	}
+	vals := make([]int, 3)
+	for i, part := range parts {
+		n, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("invalid --retention-gfs value %q (expected non-negative integers)", part)
+		}
+		vals[i] = n
+	}
+	return &models.RetentionGFS{
+		Daily:   vals[0],
+		Weekly:  vals[1],
+		Monthly: vals[2],
+	}, nil
 }
 
 func formatBytes(b int64) string {

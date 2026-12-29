@@ -61,7 +61,7 @@ func PruneProfile(ctx context.Context, store *storage.Store, profileID string, r
 				result.DeletedFiles = append(result.DeletedFiles, r.FilePath)
 			}
 		}
-		if err := store.MarkRunPruned(ctx, r.ID, now); err != nil {
+		if err := store.MarkRunPruned(ctx, r.ID, now, models.PrunedReasonCount); err != nil {
 			result.Errors = append(result.Errors, err)
 			continue
 		}

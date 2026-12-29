@@ -3,13 +3,14 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/ManveruPL/Database-Backups/internal/models"
+	"github.com/google/uuid"
 )
 
 // ErrNotFound is returned when a requested record does not exist.
@@ -46,8 +47,27 @@ func ValidateProfile(p *models.Profile) error {
 	if p.DBPort < 1 || p.DBPort > 65535 {
 		return fmt.Errorf("database port must be between 1 and 65535, got %d", p.DBPort)
 	}
+	switch p.RetentionMode {
+	case models.RetentionModeDays, models.RetentionModeCount, models.RetentionModeBoth, models.RetentionModeGFS:
+	default:
+		return fmt.Errorf("invalid retention mode %q (expected days, count, both, or gfs)", p.RetentionMode)
+	}
+	if p.RetentionDays < 0 {
+		return fmt.Errorf("retention days cannot be negative, got %d", p.RetentionDays)
+	}
 	if p.RetentionCount < 0 {
 		return fmt.Errorf("retention count cannot be negative, got %d", p.RetentionCount)
+	}
+	if p.RetentionMinKeep < 0 {
+		return fmt.Errorf("retention min keep cannot be negative, got %d", p.RetentionMinKeep)
+	}
+	if p.RetentionMode == models.RetentionModeGFS && p.RetentionGFS == nil {
+		return errors.New("retention GFS settings are required for gfs mode")
+	}
+	if p.RetentionGFS != nil {
+		if p.RetentionGFS.Daily < 0 || p.RetentionGFS.Weekly < 0 || p.RetentionGFS.Monthly < 0 {
+			return fmt.Errorf("retention GFS values cannot be negative, got %+v", *p.RetentionGFS)
+		}
 	}
 	if p.SizeChangeWarnPercent < 0 || p.SizeChangeWarnPercent > 1000 {
 		return fmt.Errorf("size change warning percent must be between 0 and 1000, got %d", p.SizeChangeWarnPercent)
@@ -96,9 +116,34 @@ func applyProfileDefaults(p *models.Profile) {
 	if p.GzipLevel == 0 {
 		p.GzipLevel = 3
 	}
+	if p.RetentionMode == "" {
+		p.RetentionMode = models.RetentionModeCount
+	}
 	if p.TimeoutSeconds == 0 {
 		p.TimeoutSeconds = 1800
 	}
+}
+
+func marshalRetentionGFS(gfs *models.RetentionGFS) (string, error) {
+	if gfs == nil {
+		return "", nil
+	}
+	raw, err := json.Marshal(gfs)
+	if err != nil {
+		return "", fmt.Errorf("storage: encode retention_gfs_json: %w", err)
+	}
+	return string(raw), nil
+}
+
+func unmarshalRetentionGFS(raw string) (*models.RetentionGFS, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var gfs models.RetentionGFS
+	if err := json.Unmarshal([]byte(raw), &gfs); err != nil {
+		return nil, fmt.Errorf("storage: decode retention_gfs_json: %w", err)
+	}
+	return &gfs, nil
 }
 
 // CreateProfile inserts a new profile with AES-256-GCM encrypted secrets.
@@ -127,6 +172,10 @@ func (s *Store) CreateProfile(ctx context.Context, p *models.Profile, secrets mo
 	if err != nil {
 		return nil, fmt.Errorf("storage: encrypt ssh key passphrase: %w", err)
 	}
+	gfsJSON, err := marshalRetentionGFS(cp.RetentionGFS)
+	if err != nil {
+		return nil, err
+	}
 
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO profiles (
@@ -134,14 +183,18 @@ func (s *Store) CreateProfile(ctx context.Context, p *models.Profile, secrets mo
 			transfer_mode, ssh_host, ssh_port, ssh_user, ssh_auth_type, ssh_password_enc,
 			ssh_key_path, ssh_key_passphrase_enc, ssh_host_key_fingerprint, ssh_remote_tmp,
 			local_dest, gzip_level, dump_routines, dump_triggers, dump_events,
-			cron_expr, run_missed_on_startup, retention_count, size_change_warn_percent, timeout_seconds,
+			cron_expr, run_missed_on_startup,
+			auto_cleanup, retention_mode, retention_days, retention_count, retention_min_keep, retention_gfs_json,
+			size_change_warn_percent, timeout_seconds,
 			created_at, updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		cp.ID, cp.Name, boolToInt(cp.Enabled), cp.DBEngine, cp.DBHost, cp.DBPort, cp.DBName, cp.DBUser, dbPassEnc,
 		cp.TransferMode, cp.SSHHost, cp.SSHPort, cp.SSHUser, cp.SSHAuthType, sshPassEnc,
 		cp.SSHKeyPath, sshKeyPassEnc, cp.SSHHostKeyFingerprint, cp.SSHRemoteTmp,
 		cp.LocalDest, cp.GzipLevel, boolToInt(cp.DumpRoutines), boolToInt(cp.DumpTriggers), boolToInt(cp.DumpEvents),
-		cp.CronExpr, boolToInt(cp.RunMissedOnStartup), cp.RetentionCount, cp.SizeChangeWarnPercent, cp.TimeoutSeconds,
+		cp.CronExpr, boolToInt(cp.RunMissedOnStartup),
+		boolToInt(cp.AutoCleanup), cp.RetentionMode, cp.RetentionDays, cp.RetentionCount, cp.RetentionMinKeep, gfsJSON,
+		cp.SizeChangeWarnPercent, cp.TimeoutSeconds,
 		cp.CreatedAt, cp.UpdatedAt,
 	)
 	if err != nil {
@@ -198,6 +251,11 @@ func (s *Store) UpdateProfile(ctx context.Context, p *models.Profile, updates mo
 		}
 	}
 
+	gfsJSON, err := marshalRetentionGFS(cp.RetentionGFS)
+	if err != nil {
+		return nil, err
+	}
+
 	cp.CreatedAt = createdAt
 	cp.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
@@ -207,14 +265,18 @@ func (s *Store) UpdateProfile(ctx context.Context, p *models.Profile, updates mo
 			transfer_mode = ?, ssh_host = ?, ssh_port = ?, ssh_user = ?, ssh_auth_type = ?, ssh_password_enc = ?,
 			ssh_key_path = ?, ssh_key_passphrase_enc = ?, ssh_host_key_fingerprint = ?, ssh_remote_tmp = ?,
 			local_dest = ?, gzip_level = ?, dump_routines = ?, dump_triggers = ?, dump_events = ?,
-			cron_expr = ?, run_missed_on_startup = ?, retention_count = ?, size_change_warn_percent = ?, timeout_seconds = ?,
+			cron_expr = ?, run_missed_on_startup = ?,
+			auto_cleanup = ?, retention_mode = ?, retention_days = ?, retention_count = ?, retention_min_keep = ?, retention_gfs_json = ?,
+			size_change_warn_percent = ?, timeout_seconds = ?,
 			updated_at = ?
 		WHERE id = ?`,
 		cp.Name, boolToInt(cp.Enabled), cp.DBEngine, cp.DBHost, cp.DBPort, cp.DBName, cp.DBUser, curDBPass,
 		cp.TransferMode, cp.SSHHost, cp.SSHPort, cp.SSHUser, cp.SSHAuthType, curSSHPass,
 		cp.SSHKeyPath, curSSHKeyPass, cp.SSHHostKeyFingerprint, cp.SSHRemoteTmp,
 		cp.LocalDest, cp.GzipLevel, boolToInt(cp.DumpRoutines), boolToInt(cp.DumpTriggers), boolToInt(cp.DumpEvents),
-		cp.CronExpr, boolToInt(cp.RunMissedOnStartup), cp.RetentionCount, cp.SizeChangeWarnPercent, cp.TimeoutSeconds,
+		cp.CronExpr, boolToInt(cp.RunMissedOnStartup),
+		boolToInt(cp.AutoCleanup), cp.RetentionMode, cp.RetentionDays, cp.RetentionCount, cp.RetentionMinKeep, gfsJSON,
+		cp.SizeChangeWarnPercent, cp.TimeoutSeconds,
 		cp.UpdatedAt, cp.ID,
 	)
 	if err != nil {
@@ -253,7 +315,8 @@ const profileSelectColumns = `
 	CASE WHEN ssh_key_passphrase_enc IS NOT NULL AND length(ssh_key_passphrase_enc) > 0 THEN 1 ELSE 0 END,
 	ssh_host_key_fingerprint, ssh_remote_tmp, local_dest, gzip_level,
 	dump_routines, dump_triggers, dump_events, cron_expr, run_missed_on_startup,
-	retention_count, size_change_warn_percent, timeout_seconds, created_at, updated_at`
+	auto_cleanup, retention_mode, retention_days, retention_count, retention_min_keep, retention_gfs_json,
+	size_change_warn_percent, timeout_seconds, created_at, updated_at`
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -261,7 +324,8 @@ type rowScanner interface {
 
 func scanProfile(rs rowScanner) (models.Profile, error) {
 	var p models.Profile
-	var enabled, hasDBPass, hasSSHPass, hasSSHKeyPass, routines, triggers, events, runMissed int
+	var enabled, hasDBPass, hasSSHPass, hasSSHKeyPass, routines, triggers, events, runMissed, autoCleanup int
+	var gfsJSON string
 	err := rs.Scan(
 		&p.ID, &p.Name, &enabled, &p.DBEngine, &p.DBHost, &p.DBPort, &p.DBName, &p.DBUser,
 		&hasDBPass,
@@ -271,8 +335,13 @@ func scanProfile(rs rowScanner) (models.Profile, error) {
 		&hasSSHKeyPass,
 		&p.SSHHostKeyFingerprint, &p.SSHRemoteTmp, &p.LocalDest, &p.GzipLevel,
 		&routines, &triggers, &events, &p.CronExpr, &runMissed,
-		&p.RetentionCount, &p.SizeChangeWarnPercent, &p.TimeoutSeconds, &p.CreatedAt, &p.UpdatedAt,
+		&autoCleanup, &p.RetentionMode, &p.RetentionDays, &p.RetentionCount, &p.RetentionMinKeep, &gfsJSON,
+		&p.SizeChangeWarnPercent, &p.TimeoutSeconds, &p.CreatedAt, &p.UpdatedAt,
 	)
+	if err != nil {
+		return models.Profile{}, err
+	}
+	gfs, err := unmarshalRetentionGFS(gfsJSON)
 	if err != nil {
 		return models.Profile{}, err
 	}
@@ -284,6 +353,8 @@ func scanProfile(rs rowScanner) (models.Profile, error) {
 	p.DumpTriggers = triggers == 1
 	p.DumpEvents = events == 1
 	p.RunMissedOnStartup = runMissed == 1
+	p.AutoCleanup = autoCleanup == 1
+	p.RetentionGFS = gfs
 	return p, nil
 }
 

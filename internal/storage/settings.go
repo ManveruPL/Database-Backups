@@ -71,6 +71,12 @@ func (s *Store) GetAppSettings(ctx context.Context) (models.AppSettings, error) 
 	if _, err := s.GetSetting(ctx, "start_on_login", &cfg.StartOnLogin); err != nil {
 		return cfg, err
 	}
+	if _, err := s.GetSetting(ctx, "auto_cleanup_sweep_enabled", &cfg.AutoCleanupSweepEnabled); err != nil {
+		return cfg, err
+	}
+	if _, err := s.GetSetting(ctx, "cleanup_cron", &cfg.CleanupCron); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }
 
@@ -92,6 +98,8 @@ func (s *Store) SaveAppSettings(ctx context.Context, cfg models.AppSettings) err
 		{"mysqldump_path", cfg.MysqldumpPath},
 		{"start_minimized", cfg.StartMinimized},
 		{"start_on_login", cfg.StartOnLogin},
+		{"auto_cleanup_sweep_enabled", cfg.AutoCleanupSweepEnabled},
+		{"cleanup_cron", cfg.CleanupCron},
 	}
 	for _, pair := range pairs {
 		if err := s.SetSetting(ctx, pair.k, pair.v); err != nil {

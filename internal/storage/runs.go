@@ -12,14 +12,14 @@ import (
 
 const runSelectColumns = `
 	id, profile_id, status, trigger, transfer_mode, file_path,
-	bytes_written, crc_verified, error_message, warning_message, started_at, finished_at, duration_ms, pruned_at`
+	bytes_written, crc_verified, error_message, warning_message, started_at, finished_at, duration_ms, pruned_at, pruned_reason`
 
 func scanRun(rs rowScanner) (models.BackupRun, error) {
 	var r models.BackupRun
 	var crc int
 	err := rs.Scan(
 		&r.ID, &r.ProfileID, &r.Status, &r.Trigger, &r.TransferMode, &r.FilePath,
-		&r.BytesWritten, &crc, &r.ErrorMessage, &r.WarningMessage, &r.StartedAt, &r.FinishedAt, &r.DurationMs, &r.PrunedAt,
+		&r.BytesWritten, &crc, &r.ErrorMessage, &r.WarningMessage, &r.StartedAt, &r.FinishedAt, &r.DurationMs, &r.PrunedAt, &r.PrunedReason,
 	)
 	if err != nil {
 		return models.BackupRun{}, err
@@ -36,10 +36,10 @@ func (s *Store) CreateRun(ctx context.Context, r *models.BackupRun) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO backup_runs (
 			id, profile_id, status, trigger, transfer_mode, file_path,
-			bytes_written, crc_verified, error_message, warning_message, started_at, finished_at, duration_ms, pruned_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			bytes_written, crc_verified, error_message, warning_message, started_at, finished_at, duration_ms, pruned_at, pruned_reason
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.ProfileID, r.Status, r.Trigger, r.TransferMode, r.FilePath,
-		r.BytesWritten, boolToInt(r.CRCVerified), r.ErrorMessage, r.WarningMessage, r.StartedAt, r.FinishedAt, r.DurationMs, r.PrunedAt,
+		r.BytesWritten, boolToInt(r.CRCVerified), r.ErrorMessage, r.WarningMessage, r.StartedAt, r.FinishedAt, r.DurationMs, r.PrunedAt, r.PrunedReason,
 	)
 	if err != nil {
 		return fmt.Errorf("storage: insert backup run: %w", err)
@@ -52,10 +52,10 @@ func (s *Store) UpdateRun(ctx context.Context, r *models.BackupRun) error {
 	res, err := s.db.ExecContext(ctx, `
 		UPDATE backup_runs SET
 			status = ?, file_path = ?, bytes_written = ?, crc_verified = ?,
-			error_message = ?, warning_message = ?, finished_at = ?, duration_ms = ?, pruned_at = ?
+			error_message = ?, warning_message = ?, finished_at = ?, duration_ms = ?, pruned_at = ?, pruned_reason = ?
 		WHERE id = ?`,
 		r.Status, r.FilePath, r.BytesWritten, boolToInt(r.CRCVerified),
-		r.ErrorMessage, r.WarningMessage, r.FinishedAt, r.DurationMs, r.PrunedAt, r.ID,
+		r.ErrorMessage, r.WarningMessage, r.FinishedAt, r.DurationMs, r.PrunedAt, r.PrunedReason, r.ID,
 	)
 	if err != nil {
 		return fmt.Errorf("storage: update backup run: %w", err)
@@ -169,9 +169,9 @@ func (s *Store) ListUnprunedSuccessfulRuns(ctx context.Context, profileID string
 	return collectRuns(rows)
 }
 
-// MarkRunPruned records when a backup file was intentionally removed by retention pruning.
-func (s *Store) MarkRunPruned(ctx context.Context, runID, prunedAt string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE backup_runs SET pruned_at = ? WHERE id = ?`, prunedAt, runID)
+// MarkRunPruned records when a backup file was intentionally removed by retention pruning and why.
+func (s *Store) MarkRunPruned(ctx context.Context, runID, prunedAt, reason string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE backup_runs SET pruned_at = ?, pruned_reason = ? WHERE id = ?`, prunedAt, reason, runID)
 	if err != nil {
 		return fmt.Errorf("storage: mark run pruned: %w", err)
 	}

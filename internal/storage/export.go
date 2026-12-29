@@ -138,6 +138,15 @@ func (s *Store) ImportProfiles(ctx context.Context, bundleBytes []byte, passphra
 
 	res := &models.ImportResult{}
 	for _, ep := range payload.Profiles {
+		if ep.Profile.RetentionMode == "" {
+			ep.Profile.RetentionMode = models.RetentionModeCount
+			ep.Profile.RetentionMinKeep = 1
+			ep.Profile.AutoCleanup = ep.Profile.RetentionCount > 0
+			if ep.Profile.RetentionDays == 0 {
+				ep.Profile.RetentionDays = 30
+			}
+		}
+
 		existing, err := s.GetProfileByName(ctx, ep.Profile.Name)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return res, err

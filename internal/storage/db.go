@@ -316,6 +316,22 @@ ALTER TABLE profiles ADD COLUMN size_change_warn_percent INTEGER NOT NULL DEFAUL
 ALTER TABLE backup_runs ADD COLUMN warning_message TEXT NOT NULL DEFAULT '';
 `,
 	},
+	{
+		version: 3,
+		sql: `
+ALTER TABLE profiles ADD COLUMN auto_cleanup INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE profiles ADD COLUMN retention_mode TEXT NOT NULL DEFAULT 'count'
+	CHECK (retention_mode IN ('days','count','both','gfs'));
+ALTER TABLE profiles ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 30;
+ALTER TABLE profiles ADD COLUMN retention_min_keep INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE profiles ADD COLUMN retention_gfs_json TEXT NOT NULL DEFAULT '';
+
+-- Preserve existing "0 = Keep All" profiles without surprise deletions after upgrade.
+UPDATE profiles SET auto_cleanup = 0 WHERE retention_count = 0;
+
+ALTER TABLE backup_runs ADD COLUMN pruned_reason TEXT NOT NULL DEFAULT '';
+`,
+	},
 }
 
 func (s *Store) migrate(ctx context.Context) error {

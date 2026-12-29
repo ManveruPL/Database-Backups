@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -245,16 +246,18 @@ func TestAppSettingsRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAppSettings defaults: %v", err)
 	}
-	if defaults.MaxConcurrentJobs != 3 || defaults.MinFreeDiskGB != 20 {
+	if defaults.MaxConcurrentJobs != 3 || defaults.MinFreeDiskGB != 20 || !defaults.AutoCleanupSweepEnabled || defaults.CleanupCron != "30 4 * * *" {
 		t.Fatalf("unexpected defaults: %+v", defaults)
 	}
 
 	want := models.AppSettings{
-		MaxConcurrentJobs: 5,
-		MinFreeDiskGB:     50,
-		MysqldumpPath:     `C:\tools\mysqldump.exe`,
-		StartMinimized:    true,
-		StartOnLogin:      true,
+		MaxConcurrentJobs:       5,
+		MinFreeDiskGB:           50,
+		MysqldumpPath:           `C:\tools\mysqldump.exe`,
+		StartMinimized:          true,
+		StartOnLogin:            true,
+		AutoCleanupSweepEnabled: false,
+		CleanupCron:             "15 5 * * *",
 	}
 	if err := s.SaveAppSettings(ctx, want); err != nil {
 		t.Fatalf("SaveAppSettings: %v", err)
@@ -265,6 +268,143 @@ func TestAppSettingsRoundTrip(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("settings mismatch: got %+v, want %+v", got, want)
+	}
+}
+
+func TestMigrationV2ToV3PreservesRetentionBehavior(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "migrate_v2_v3.db")
+	dsn, _, err := buildSQLiteDSN(dbPath)
+	if err != nil {
+		t.Fatalf("buildSQLiteDSN: %v", err)
+	}
+	rawDB, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	if _, err := rawDB.ExecContext(ctx, `CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("create schema_migrations: %v", err)
+	}
+	for _, m := range migrations[:2] {
+		if _, err := rawDB.ExecContext(ctx, m.sql); err != nil {
+			_ = rawDB.Close()
+			t.Fatalf("apply v%d: %v", m.version, err)
+		}
+		if _, err := rawDB.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, '2026-01-01T00:00:00Z')`, m.version); err != nil {
+			_ = rawDB.Close()
+			t.Fatalf("record v%d: %v", m.version, err)
+		}
+	}
+	// Insert one profile with retention_count=14 and one with retention_count=0 (keep all).
+	if _, err := rawDB.ExecContext(ctx, `
+		INSERT INTO profiles (id, name, db_name, db_user, transfer_mode, local_dest, retention_count, created_at, updated_at)
+		VALUES
+		  ('p-14', 'Keep 14', 'db1', 'u1', 'direct', '/tmp/1', 14, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z'),
+		  ('p-0',  'Keep All', 'db2', 'u2', 'direct', '/tmp/2', 0,  '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')`); err != nil {
+		_ = rawDB.Close()
+		t.Fatalf("seed v2 profiles: %v", err)
+	}
+	if err := rawDB.Close(); err != nil {
+		t.Fatalf("close rawDB: %v", err)
+	}
+
+	key := make([]byte, crypto.KeySize)
+	_, _ = rand.Read(key)
+	vault, err := crypto.NewVaultWithKey(key)
+	if err != nil {
+		t.Fatalf("NewVaultWithKey: %v", err)
+	}
+	store, err := Open(dbPath, vault)
+	if err != nil {
+		t.Fatalf("Open migrated DB: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	p14, err := store.GetProfile(ctx, "p-14")
+	if err != nil {
+		t.Fatalf("GetProfile p-14: %v", err)
+	}
+	if !p14.AutoCleanup || p14.RetentionMode != models.RetentionModeCount || p14.RetentionCount != 14 || p14.RetentionDays != 30 || p14.RetentionMinKeep != 1 {
+		t.Fatalf("unexpected migrated p-14: %+v", p14)
+	}
+	p0, err := store.GetProfile(ctx, "p-0")
+	if err != nil {
+		t.Fatalf("GetProfile p-0: %v", err)
+	}
+	if p0.AutoCleanup || p0.RetentionMode != models.RetentionModeCount || p0.RetentionCount != 0 || p0.RetentionDays != 30 || p0.RetentionMinKeep != 1 {
+		t.Fatalf("unexpected migrated p-0: %+v", p0)
+	}
+
+	// Verify pruned_reason column works on backup_runs.
+	run := &models.BackupRun{
+		ProfileID:    p14.ID,
+		Status:       models.RunStatusSuccess,
+		Trigger:      models.RunTriggerManual,
+		TransferMode: models.TransferModeDirect,
+		StartedAt:    "2026-01-01T00:00:00Z",
+		CRCVerified:  true,
+	}
+	if err := store.CreateRun(ctx, run); err != nil {
+		t.Fatalf("CreateRun: %v", err)
+	}
+	if err := store.MarkRunPruned(ctx, run.ID, "2026-02-01T00:00:00Z", models.PrunedReasonAge); err != nil {
+		t.Fatalf("MarkRunPruned: %v", err)
+	}
+	gotRun, err := store.GetRun(ctx, run.ID)
+	if err != nil || gotRun.PrunedReason != models.PrunedReasonAge || gotRun.PrunedAt != "2026-02-01T00:00:00Z" {
+		t.Fatalf("unexpected run after MarkRunPruned: %+v err=%v", gotRun, err)
+	}
+}
+
+func TestRetentionFieldsCRUDAndValidation(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t, ":memory:")
+
+	// NewDefaultProfile defaults to days / 30 / minKeep 1 / autoCleanup true.
+	p := sampleProfile("Retention Site")
+	if !p.AutoCleanup || p.RetentionMode != models.RetentionModeDays || p.RetentionDays != 30 || p.RetentionCount != 0 || p.RetentionMinKeep != 1 {
+		t.Fatalf("unexpected NewDefaultProfile retention defaults: %+v", p)
+	}
+	created, err := s.CreateProfile(ctx, &p, models.ProfileSecrets{})
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	if !created.AutoCleanup || created.RetentionMode != models.RetentionModeDays || created.RetentionDays != 30 || created.RetentionMinKeep != 1 {
+		t.Fatalf("unexpected persisted defaults: %+v", created)
+	}
+
+	// Update to GFS mode and verify round-trip.
+	created.RetentionMode = models.RetentionModeGFS
+	created.RetentionGFS = &models.RetentionGFS{Daily: 7, Weekly: 4, Monthly: 6}
+	created.RetentionMinKeep = 2
+	updated, err := s.UpdateProfile(ctx, created, models.SecretUpdates{})
+	if err != nil {
+		t.Fatalf("UpdateProfile GFS: %v", err)
+	}
+	reloaded, err := s.GetProfile(ctx, updated.ID)
+	if err != nil {
+		t.Fatalf("GetProfile GFS: %v", err)
+	}
+	if reloaded.RetentionGFS == nil || *reloaded.RetentionGFS != (models.RetentionGFS{Daily: 7, Weekly: 4, Monthly: 6}) || reloaded.RetentionMinKeep != 2 {
+		t.Fatalf("GFS round-trip mismatch: %+v", reloaded)
+	}
+
+	// Validation rejects invalid modes, negative values, and nil GFS in gfs mode.
+	badCases := []func(*models.Profile){
+		func(x *models.Profile) { x.RetentionMode = "invalid" },
+		func(x *models.Profile) { x.RetentionDays = -1 },
+		func(x *models.Profile) { x.RetentionCount = -1 },
+		func(x *models.Profile) { x.RetentionMinKeep = -1 },
+		func(x *models.Profile) { x.RetentionMode = models.RetentionModeGFS; x.RetentionGFS = nil },
+		func(x *models.Profile) { x.RetentionMode = models.RetentionModeGFS; x.RetentionGFS = &models.RetentionGFS{Daily: -1} },
+	}
+	for i, mutate := range badCases {
+		cp := *reloaded
+		mutate(&cp)
+		if _, err := s.UpdateProfile(ctx, &cp, models.SecretUpdates{}); err == nil {
+			t.Errorf("case %d: expected validation error", i)
+		}
 	}
 }
 

@@ -404,6 +404,7 @@ func TestEngineLockDiskStopAndAutoPrune(t *testing.T) {
 	p.DBName = "wp_phase2"
 	p.DBUser = "wp_user"
 	p.LocalDest = destDir
+	p.RetentionMode = models.RetentionModeCount
 	p.RetentionCount = 1
 	created, err := store.CreateProfile(ctx, &p, models.ProfileSecrets{DBPassword: "s3cr3t!'$"})
 	if err != nil {

@@ -36,8 +36,12 @@ func main() {
 		AssetServer:   &assetserver.Options{Assets: assets},
 		OnStartup:     app.startup,
 		OnBeforeClose: app.beforeClose,
-		OnShutdown:    app.shutdown,
-		Bind:          []any{app},
+		OnShutdown: app.shutdown,
+		SingleInstanceLock: &options.SingleInstanceLock{
+			UniqueId:               "com.manverupl.databasebackups",
+			OnSecondInstanceLaunch: app.onSecondInstanceLaunch,
+		},
+		Bind: []any{app},
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Application error: %v\n", err)

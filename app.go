@@ -22,6 +22,7 @@ import (
 	"github.com/ManveruPL/Database-Backups/internal/storage"
 	"github.com/ManveruPL/Database-Backups/internal/tray"
 	"github.com/ManveruPL/Database-Backups/internal/version"
+	"github.com/wailsapp/wails/v2/pkg/options"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -102,12 +103,7 @@ func (a *App) startup(ctx context.Context) {
 
 	a.scheduler = scheduler.New(store, a.engine, cb)
 	a.trayCtrl = tray.New(tray.Callbacks{
-		OnShow: func() {
-			if a.ctx != nil {
-				wailsRuntime.WindowShow(a.ctx)
-				wailsRuntime.WindowUnminimise(a.ctx)
-			}
-		},
+		OnShow: a.showWindow,
 		OnRunAllDue: func() {
 			a.RunAllDue()
 		},
@@ -127,6 +123,23 @@ func (a *App) startup(ctx context.Context) {
 	if a.startMinimized {
 		wailsRuntime.WindowHide(ctx)
 	}
+}
+
+func (a *App) showWindow() {
+	if a.ctx == nil {
+		return
+	}
+	wailsRuntime.WindowShow(a.ctx)
+	wailsRuntime.WindowUnminimise(a.ctx)
+}
+
+func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
+	for _, arg := range data.Args {
+		if arg == "--minimized" {
+			return
+		}
+	}
+	a.showWindow()
 }
 
 func (a *App) failStartup(ctx context.Context, msg string) {

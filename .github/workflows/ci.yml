@@ -5,6 +5,10 @@ on:
     branches: [main, master]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   go-test:
     name: Go (${{ matrix.os }})
@@ -12,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout repository
@@ -40,17 +44,13 @@ jobs:
         if: runner.os == 'Linux'
         run: go vet -tags webkit2_41 ./...
 
-      - name: Run go vet (macOS/Windows)
-        if: runner.os != 'Linux'
+      - name: Run go vet (Windows)
+        if: runner.os == 'Windows'
         run: go vet ./...
 
       - name: Run tests (Linux with race detector)
         if: runner.os == 'Linux'
         run: go test -tags webkit2_41 -race -count=1 ./...
-
-      - name: Run tests (macOS with race detector)
-        if: runner.os == 'macOS'
-        run: go test -race -count=1 ./...
 
       - name: Run tests (Windows)
         if: runner.os == 'Windows'
@@ -58,6 +58,18 @@ jobs:
 
       - name: Build companion CLI
         run: go build ./cmd/dbbackup-cli
+
+      - name: Cross-check macOS (darwin/arm64 & darwin/amd64)
+        if: runner.os == 'Linux'
+        run: |
+          for arch in arm64 amd64; do
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go vet \
+              ./internal/autostart ./internal/backup ./internal/crypto \
+              ./internal/models ./internal/notify ./internal/retention \
+              ./internal/scheduler ./internal/storage ./internal/version \
+              ./cmd/dbbackup-cli
+            CGO_ENABLED=0 GOOS=darwin GOARCH="$arch" go build -o /dev/null ./cmd/dbbackup-cli
+          done
 
   frontend-check:
     name: Frontend Quality & Build

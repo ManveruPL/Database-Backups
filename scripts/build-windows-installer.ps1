@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = '0.3',
+    [string]$Version = '0.3.1',
     [switch]$SkipBuild
 )
 

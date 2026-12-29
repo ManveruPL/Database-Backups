@@ -4,6 +4,14 @@ All notable changes to **Database Backups** are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.1] - 2026-12-29
+
+### Documentation
+- Added comprehensive maintained documentation suite under `docs/` (`README.md`, `architecture.md`, `security.md`, `retention.md`, `restore-and-verification.md`, `cli-reference.md`, and `development.md`).
+- Archived completed design plans for v0.1–v0.3 under `docs/archive/` (`PLAN.md`, `RETENTION_PLAN.md`, `RESTORE_PLAN.md`) with an archive index (`docs/archive/README.md`).
+- Added `AGENTS.md` and `CLAUDE.md` documenting package layout, security/engineering invariants, verification commands, and release checklist.
+- Updated `README.md` with v0.2 retention and v0.3 verification/restore highlights, CLI examples, documentation links, and corrected the license line to GNU GPL v3.0.
+
 ## [0.3] - 2026-12-29
 
 ### Added

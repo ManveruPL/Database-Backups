@@ -7,7 +7,7 @@ import (
 
 // Build-time variables overridden via -ldflags.
 var (
-	Version   = "0.3"
+	Version   = "0.3.1"
 	Commit    = "none"
 	BuildDate = "unknown"
 )

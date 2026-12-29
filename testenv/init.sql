@@ -56,3 +56,7 @@ INSERT INTO `wp_posts` (`post_title`, `post_content`, `meta_serialized`) VALUES
 
 INSERT INTO `wp_blobs` (`id`, `label`, `payload`) VALUES
   (1, 'binary-check', UNHEX('000102030A0D1A27225C7F80FFDEADBEEF'));
+
+CREATE ALGORITHM=UNDEFINED DEFINER='wp_user'@'%' SQL SECURITY DEFINER
+VIEW `v_wp_posts_summary` AS
+SELECT `id`, `post_title` FROM `wp_posts`;

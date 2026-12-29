@@ -23,7 +23,7 @@ const (
 
 var (
 	reCreateTable     = regexp.MustCompile("(?i)^\\s*CREATE\\s+(?:TEMPORARY\\s+)?TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?(?:`([^`]+)`|([a-zA-Z0-9_$]+))")
-	reCreateView      = regexp.MustCompile("(?i)(?:^\\s*CREATE\\b.*\\bVIEW\\s+|^\\s*/\\*!50001\\s+(?:CREATE\\b.*\\b)?VIEW\\s+)(?:`([^`]+)`|([a-zA-Z0-9_$]+))")
+	reCreateView      = regexp.MustCompile("(?i)(?:^\\s*CREATE\\b.*\\bVIEW\\s+|/\\*!50001\\s+(?:CREATE\\b.*\\b)?VIEW\\s+)(?:`([^`]+)`|([a-zA-Z0-9_$]+))")
 	reCreateTrigger   = regexp.MustCompile("(?i)(?:^\\s*CREATE\\b.*\\bTRIGGER\\s+|/\\*!50003\\s+TRIGGER\\s+)")
 	reCreateRoutine   = regexp.MustCompile("(?i)(?:^\\s*CREATE\\b.*\\b(?:PROCEDURE|FUNCTION)\\s+|/\\*!50003\\s+(?:PROCEDURE|FUNCTION)\\s+)")
 	reInsertInto      = regexp.MustCompile("(?i)^\\s*INSERT\\s+(?:IGNORE\\s+)?INTO\\s+")

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/ManveruPL/Database-Backups/internal/crypto"
 	"github.com/ManveruPL/Database-Backups/internal/models"
 	"github.com/ManveruPL/Database-Backups/internal/notify"
+	"github.com/ManveruPL/Database-Backups/internal/restore"
 	"github.com/ManveruPL/Database-Backups/internal/retention"
 	"github.com/ManveruPL/Database-Backups/internal/scheduler"
 	"github.com/ManveruPL/Database-Backups/internal/storage"
@@ -66,6 +68,7 @@ func run(args []string) int {
 	defer store.Close()
 
 	eng := backup.NewEngine(store)
+	restoreEng := restore.NewEngine(store, eng)
 
 	switch cmd {
 	case "list":
@@ -76,6 +79,12 @@ func run(args []string) int {
 		return cmdRun(ctx, store, eng, cmdArgs)
 	case "prune":
 		return cmdPrune(ctx, store, cmdArgs)
+	case "verify":
+		return cmdVerify(ctx, store, restoreEng, cmdArgs)
+	case "restore":
+		return cmdRestore(ctx, store, restoreEng, cmdArgs)
+	case "restore-history":
+		return cmdRestoreHistory(ctx, store, cmdArgs)
 	case "profile":
 		return cmdProfile(ctx, store, cmdArgs)
 	case "history":
@@ -118,6 +127,9 @@ Commands:
   test <profile>                Run categorized connection tests for a profile (ID or name)
   run <profile> | --all         Execute backup for a profile (or all enabled profiles)
   prune [--profile P] [--dry-run] Preview or delete expired backups by retention policy
+  verify <file-or-run-id> [...] Deep offline verify (+ optional --live-profile or --docker-image)
+  restore <file-or-run-id> [...] Restore backup to a saved profile or custom server
+  restore-history [--limit N]   Show recent verify/test-restore/restore audit history
   profile add [flags]           Add a new backup profile
   profile delete <profile>      Delete a backup profile (ID or name)
   history [profile] [--limit N] Show recent backup run history
@@ -738,6 +750,307 @@ func cmdPrune(ctx context.Context, store *storage.Store, args []string) int {
 	if hasErrors {
 		return 1
 	}
+	return 0
+}
+
+func resolveBackupSourceArg(ctx context.Context, store *storage.Store, arg string) (runID, filePath string) {
+	if _, err := os.Stat(arg); err == nil {
+		return "", arg
+	}
+	if r, err := store.GetRun(ctx, arg); err == nil {
+		return r.ID, r.FilePath
+	}
+	return "", arg
+}
+
+func cmdVerify(ctx context.Context, store *storage.Store, restoreEng *restore.Engine, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: dbbackup-cli verify <file-or-run-id> [--live-profile <id-or-name>] [--docker-image <img:tag>] [--keep-test-db]")
+		return 2
+	}
+	sourceArg := args[0]
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	liveProfile := fs.String("live-profile", "", "Run Level 2 sandbox test-restore using a temp DB on this saved profile")
+	dockerImage := fs.String("docker-image", "", "Run Level 2 sandbox test-restore in an ephemeral local Docker container (e.g. mysql:8.0)")
+	keepTestDB := fs.Bool("keep-test-db", false, "Keep the temporary database or container after verification")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+
+	runID, filePath := resolveBackupSourceArg(ctx, store, sourceArg)
+	res, err := restoreEng.VerifyFile(ctx, runID, filePath, models.RunTriggerCLI)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+
+	status := "INVALID"
+	if res.Valid {
+		status = "VALID"
+	}
+	fmt.Printf("Level 1 Verification [%s]: %s\n", status, res.FilePath)
+	if res.IsGzip {
+		fmt.Printf("  Format: gzip (%s compressed -> %s uncompressed)\n",
+			formatBytes(res.CompressedBytes), formatBytes(res.UncompressedBytes))
+	} else {
+		fmt.Printf("  Format: plain SQL (%s)\n", formatBytes(res.UncompressedBytes))
+	}
+	if res.SourceHeader != "" {
+		fmt.Printf("  Header: %s\n", res.SourceHeader)
+	}
+	if res.SourceDBName != "" {
+		fmt.Printf("  Source DB: %s\n", res.SourceDBName)
+	}
+	fmt.Printf("  Trailer: %v | Tables: %d | Inserts: %d | Views: %d | Triggers: %d | Routines: %d\n",
+		res.TrailerFound, res.TableCount, res.InsertCount, res.ViewCount, res.TriggerCount, res.RoutineCount)
+	if res.Error != "" {
+		fmt.Fprintf(os.Stderr, "  Error: %s\n", res.Error)
+	}
+	for _, w := range res.Warnings {
+		fmt.Printf("  [WARN] %s\n", w)
+	}
+	if !res.Valid {
+		return 1
+	}
+
+	if strings.TrimSpace(*liveProfile) == "" && strings.TrimSpace(*dockerImage) == "" {
+		return 0
+	}
+
+	req := models.RestoreRequest{
+		SourceRunID:    runID,
+		SourceFilePath: filePath,
+		Options: models.RestoreOptions{
+			KeepTestDB:  *keepTestDB,
+			DockerImage: strings.TrimSpace(*dockerImage),
+		},
+	}
+	if strings.TrimSpace(*dockerImage) == "" {
+		p, pErr := store.GetProfileByIDOrName(ctx, strings.TrimSpace(*liveProfile))
+		if pErr != nil {
+			fmt.Fprintf(os.Stderr, "error: profile %q: %v\n", *liveProfile, pErr)
+			return 1
+		}
+		req.Target = models.RestoreTarget{
+			Mode:      models.RestoreTargetProfile,
+			ProfileID: p.ID,
+		}
+	}
+
+	fmt.Println("Running Level 2 live sandbox test-restore...")
+	lastStage := ""
+	rRun, err := restoreEng.RunTestRestore(ctx, req, models.RunTriggerCLI, func(ev models.RestoreProgressEvent) {
+		if ev.Stage != lastStage || ev.Message != "" {
+			fmt.Printf("  [%s] %s\n", ev.Stage, ev.Message)
+			lastStage = ev.Stage
+		}
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "  [FAILED] %v\n", err)
+		return 1
+	}
+	fmt.Printf("  [OK] Sandbox test-restore passed (%d table(s), %s)\n",
+		rRun.TablesCount, (time.Duration(rRun.DurationMs) * time.Millisecond).Round(time.Millisecond))
+	for _, w := range rRun.Warnings {
+		fmt.Printf("  [WARN] %s\n", w)
+	}
+	return 0
+}
+
+func cmdRestore(ctx context.Context, store *storage.Store, restoreEng *restore.Engine, args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: dbbackup-cli restore <file-or-run-id> (--to-profile <id-or-name> | --db-host <h> --db-name <d> --db-user <u> [flags]) [--yes]")
+		return 2
+	}
+	sourceArg := args[0]
+	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	toProfile := fs.String("to-profile", "", "Restore into a saved profile (ID or name)")
+	mode := fs.String("mode", "", "Override transfer mode: ssh_stream, ssh_sftp, or direct")
+	dbHost := fs.String("db-host", "127.0.0.1", "Custom target database host")
+	dbPort := fs.Int("db-port", 3306, "Custom target database port")
+	dbName := fs.String("db-name", "", "Custom target database name")
+	dbUser := fs.String("db-user", "", "Custom target database user")
+	dbPass := fs.String("db-pass", "", "Custom target database password (or DBBACKUP_DB_PASS env var)")
+	sshHost := fs.String("ssh-host", "", "Custom target SSH host")
+	sshPort := fs.Int("ssh-port", 22, "Custom target SSH port")
+	sshUser := fs.String("ssh-user", "", "Custom target SSH user")
+	sshPass := fs.String("ssh-pass", "", "Custom target SSH password (or DBBACKUP_SSH_PASS env var)")
+	sshKey := fs.String("ssh-key", "", "Custom target SSH private key path")
+	sshKeyPass := fs.String("ssh-key-pass", "", "Custom target SSH key passphrase (or DBBACKUP_SSH_KEY_PASS env var)")
+	stripDefiner := fs.Bool("strip-definer", false, "Strip DEFINER clauses and rewrite SQL SECURITY DEFINER -> INVOKER")
+	stripSandbox := fs.Bool("strip-sandbox", false, "Strip MariaDB sandbox mode header")
+	stripGTID := fs.Bool("strip-gtid", false, "Strip GTID_PURGED and SQL_LOG_BIN statements")
+	createDB := fs.Bool("create-db", false, "Create target database if missing")
+	dropTables := fs.Bool("drop-tables", false, "Drop existing tables/views before restore")
+	safetyBackup := fs.Bool("safety-backup", false, "Take a safety backup of the target profile before restore")
+	yes := fs.Bool("yes", false, "Skip interactive target database name confirmation prompt")
+
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+
+	runID, filePath := resolveBackupSourceArg(ctx, store, sourceArg)
+	req := models.RestoreRequest{
+		SourceRunID:    runID,
+		SourceFilePath: filePath,
+		Options: models.RestoreOptions{
+			TransferMode:        strings.TrimSpace(*mode),
+			StripDefiner:        *stripDefiner,
+			StripMariaDBSandbox: *stripSandbox,
+			StripGTID:           *stripGTID,
+			CreateDBIfMissing:   *createDB,
+			DropExistingTables:  *dropTables,
+			TakeSafetyBackup:    *safetyBackup,
+		},
+	}
+
+	var targetDBName string
+	if strings.TrimSpace(*toProfile) != "" {
+		p, err := store.GetProfileByIDOrName(ctx, strings.TrimSpace(*toProfile))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: profile %q: %v\n", *toProfile, err)
+			return 1
+		}
+		req.Target = models.RestoreTarget{
+			Mode:         models.RestoreTargetProfile,
+			ProfileID:    p.ID,
+			TransferMode: strings.TrimSpace(*mode),
+		}
+		targetDBName = p.DBName
+	} else {
+		if strings.TrimSpace(*dbName) == "" || strings.TrimSpace(*dbUser) == "" {
+			fmt.Fprintln(os.Stderr, "error: specify either --to-profile or --db-name and --db-user")
+			return 2
+		}
+		pwDB := *dbPass
+		if pwDB == "" {
+			pwDB = os.Getenv("DBBACKUP_DB_PASS")
+		}
+		pwSSH := *sshPass
+		if pwSSH == "" {
+			pwSSH = os.Getenv("DBBACKUP_SSH_PASS")
+		}
+		pwKey := *sshKeyPass
+		if pwKey == "" {
+			pwKey = os.Getenv("DBBACKUP_SSH_KEY_PASS")
+		}
+		authType := models.SSHAuthPassword
+		if strings.TrimSpace(*sshKey) != "" {
+			authType = models.SSHAuthKey
+		}
+		req.Target = models.RestoreTarget{
+			Mode:         models.RestoreTargetCustom,
+			TransferMode: strings.TrimSpace(*mode),
+			DBHost:       strings.TrimSpace(*dbHost),
+			DBPort:       *dbPort,
+			DBName:       strings.TrimSpace(*dbName),
+			DBUser:       strings.TrimSpace(*dbUser),
+			SSHHost:      strings.TrimSpace(*sshHost),
+			SSHPort:      *sshPort,
+			SSHUser:      strings.TrimSpace(*sshUser),
+			SSHAuthType:  authType,
+			SSHKeyPath:   strings.TrimSpace(*sshKey),
+		}
+		req.TargetSecrets = models.RestoreTargetSecrets{
+			DBPassword:       pwDB,
+			SSHPassword:      pwSSH,
+			SSHKeyPassphrase: pwKey,
+		}
+		targetDBName = strings.TrimSpace(*dbName)
+	}
+
+	if *yes {
+		req.Options.ConfirmDBName = targetDBName
+	} else {
+		fmt.Printf("About to restore %s into database %q.\n", filePath, targetDBName)
+		fmt.Printf("Type the exact target database name (%s) to confirm: ", targetDBName)
+		reader := bufio.NewReader(os.Stdin)
+		line, _ := reader.ReadString('\n')
+		typed := strings.TrimSpace(line)
+		if typed != targetDBName {
+			fmt.Fprintln(os.Stderr, "aborted: confirmation database name did not match")
+			return 1
+		}
+		req.Options.ConfirmDBName = typed
+	}
+
+	lastStage := ""
+	rRun, err := restoreEng.RunRestore(ctx, req, models.RunTriggerCLI, func(ev models.RestoreProgressEvent) {
+		if ev.Stage != lastStage {
+			fmt.Printf("  [%s] %s\n", ev.Stage, ev.Message)
+			lastStage = ev.Stage
+			return
+		}
+		if ev.BytesProcessed > 0 && ev.TotalBytes > 0 {
+			pct := float64(ev.BytesProcessed) * 100 / float64(ev.TotalBytes)
+			fmt.Printf("  [%s] %s / %s (%.1f%%, %s/s)\n",
+				ev.Stage, formatBytes(ev.BytesProcessed), formatBytes(ev.TotalBytes), pct, formatBytes(int64(ev.BytesPerSecond)))
+		}
+	})
+	if err != nil {
+		status := "FAILED"
+		if rRun != nil && rRun.Status == models.RunStatusCancelled {
+			status = "CANCELLED"
+		}
+		fmt.Fprintf(os.Stderr, "  [%s] %v\n", status, err)
+		return 1
+	}
+
+	fmt.Printf("  [OK] Restored into %s\n", rRun.TargetLabel)
+	fmt.Printf("       Tables: %d | Bytes: %s | Duration: %s\n",
+		rRun.TablesCount, formatBytes(rRun.BytesProcessed), (time.Duration(rRun.DurationMs) * time.Millisecond).Round(time.Millisecond))
+	if rRun.SafetyBackupRunID != "" {
+		fmt.Printf("       Safety backup run ID: %s\n", rRun.SafetyBackupRunID)
+	}
+	for _, w := range rRun.Warnings {
+		fmt.Printf("  [WARN] %s\n", w)
+	}
+	return 0
+}
+
+func cmdRestoreHistory(ctx context.Context, store *storage.Store, args []string) int {
+	fs := flag.NewFlagSet("restore-history", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	limit := fs.Int("limit", 20, "Maximum number of rows to display")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	runs, err := store.ListRestoreRuns(ctx, *limit)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if len(runs) == 0 {
+		fmt.Println("No verify/restore runs recorded.")
+		return 0
+	}
+
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "STARTED\tOP\tSTATUS\tTARGET\tMODE\tTABLES\tSIZE\tDURATION\tNOTES")
+	for _, r := range runs {
+		target := r.TargetLabel
+		if target == "" {
+			target = filepath.Base(r.SourceFilePath)
+		}
+		notes := r.ErrorMessage
+		if notes == "" && len(r.Warnings) > 0 {
+			notes = "[WARN] " + strings.Join(r.Warnings, "; ")
+		}
+		if len(notes) > 60 {
+			notes = notes[:57] + "..."
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\t%s\t%s\t%s\n",
+			r.StartedAt, r.Operation, r.Status, target, r.TargetTransferMode,
+			r.TablesCount, formatBytes(r.BytesProcessed),
+			(time.Duration(r.DurationMs) * time.Millisecond).Round(time.Millisecond),
+			notes,
+		)
+	}
+	_ = tw.Flush()
 	return 0
 }
 

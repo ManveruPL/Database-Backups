@@ -13,7 +13,10 @@ $CacheDir = Join-Path $RepoRoot '.cache\nssm'
 $NssmZip = Join-Path $CacheDir 'nssm-2.24.zip'
 $NssmExtractDir = Join-Path $CacheDir 'extract'
 $NssmExe = Join-Path $NssmExtractDir 'nssm-2.24\win64\nssm.exe'
-$NssmUrl = 'https://nssm.cc/release/nssm-2.24.zip'
+$NssmUrls = @(
+    'https://nssm.cc/release/nssm-2.24.zip',
+    'https://web.archive.org/web/20240101000000id_/https://nssm.cc/release/nssm-2.24.zip'
+)
 $NssmExpectedSha256 = '727d1e42275c605e0f04aba98095c38a8e1e46def453cdffce42869428aa6743'
 
 function Resolve-WailsExe {
@@ -66,10 +69,32 @@ try {
         }
     }
 
-    # Ensure NSSM binary is cached and SHA256-verified.
+    # Ensure NSSM binary is cached and SHA256-verified (with retry + mirror fallback).
     if (-not (Test-Path $NssmZip)) {
-        Write-Host "Downloading NSSM 2.24..."
-        Invoke-WebRequest -Uri $NssmUrl -OutFile $NssmZip
+        $downloaded = $false
+        foreach ($url in $NssmUrls) {
+            for ($attempt = 1; $attempt -le 2; $attempt++) {
+                try {
+                    Write-Host "Downloading NSSM 2.24 (attempt $attempt) from $url..."
+                    Invoke-WebRequest -Uri $url -OutFile $NssmZip -TimeoutSec 30
+                    $actualHash = (Get-FileHash -Path $NssmZip -Algorithm SHA256).Hash.ToLowerInvariant()
+                    if ($actualHash -ne $NssmExpectedSha256) {
+                        Remove-Item -Force $NssmZip -ErrorAction SilentlyContinue
+                        throw "SHA256 mismatch: expected $NssmExpectedSha256, got $actualHash"
+                    }
+                    $downloaded = $true
+                    break
+                } catch {
+                    Write-Warning "NSSM download failed from $url (attempt $attempt): $_"
+                    Remove-Item -Force $NssmZip -ErrorAction SilentlyContinue
+                    Start-Sleep -Seconds 5
+                }
+            }
+            if ($downloaded) { break }
+        }
+        if (-not $downloaded) {
+            throw "Failed to download and verify NSSM 2.24 from all configured mirrors."
+        }
     }
     $actualHash = (Get-FileHash -Path $NssmZip -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actualHash -ne $NssmExpectedSha256) {

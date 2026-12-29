@@ -6,6 +6,10 @@ export function CancelBackup(arg1) {
   return window['go']['main']['App']['CancelBackup'](arg1);
 }
 
+export function CancelRestore(arg1) {
+  return window['go']['main']['App']['CancelRestore'](arg1);
+}
+
 export function CheckDiskStatus(arg1) {
   return window['go']['main']['App']['CheckDiskStatus'](arg1);
 }
@@ -34,6 +38,10 @@ export function GetProfile(arg1) {
   return window['go']['main']['App']['GetProfile'](arg1);
 }
 
+export function GetRestoreHistory(arg1) {
+  return window['go']['main']['App']['GetRestoreHistory'](arg1);
+}
+
 export function GetSettings() {
   return window['go']['main']['App']['GetSettings']();
 }
@@ -44,6 +52,10 @@ export function GetVersion() {
 
 export function ImportProfilesDialog(arg1, arg2) {
   return window['go']['main']['App']['ImportProfilesDialog'](arg1, arg2);
+}
+
+export function InspectBackup(arg1, arg2) {
+  return window['go']['main']['App']['InspectBackup'](arg1, arg2);
 }
 
 export function OpenFolder(arg1) {
@@ -94,12 +106,24 @@ export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
 
+export function StartRestore(arg1) {
+  return window['go']['main']['App']['StartRestore'](arg1);
+}
+
+export function StartTestRestore(arg1) {
+  return window['go']['main']['App']['StartTestRestore'](arg1);
+}
+
 export function TestConnection(arg1) {
   return window['go']['main']['App']['TestConnection'](arg1);
 }
 
 export function TestNotification(arg1, arg2) {
   return window['go']['main']['App']['TestNotification'](arg1, arg2);
+}
+
+export function TestRestoreTarget(arg1) {
+  return window['go']['main']['App']['TestRestoreTarget'](arg1);
 }
 
 export function ToggleProfileEnabled(arg1, arg2) {

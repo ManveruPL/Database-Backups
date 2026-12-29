@@ -5,6 +5,8 @@ import {version} from '../models';
 
 export function CancelBackup(arg1:string):Promise<boolean>;
 
+export function CancelRestore(arg1:string):Promise<boolean>;
+
 export function CheckDiskStatus(arg1:string):Promise<models.DiskStatus>;
 
 export function DeleteProfile(arg1:string):Promise<void>;
@@ -19,11 +21,15 @@ export function GetNotificationSettings():Promise<models.NotificationSettings>;
 
 export function GetProfile(arg1:string):Promise<models.Profile>;
 
+export function GetRestoreHistory(arg1:number):Promise<Array<models.RestoreRun>>;
+
 export function GetSettings():Promise<models.AppSettings>;
 
 export function GetVersion():Promise<version.Info>;
 
 export function ImportProfilesDialog(arg1:string,arg2:boolean):Promise<models.ImportResult>;
+
+export function InspectBackup(arg1:string,arg2:string):Promise<models.BackupInspectResult>;
 
 export function OpenFolder(arg1:string):Promise<void>;
 
@@ -49,8 +55,14 @@ export function SaveProfile(arg1:models.ProfileSaveRequest):Promise<models.Profi
 
 export function SaveSettings(arg1:models.AppSettings):Promise<void>;
 
+export function StartRestore(arg1:models.RestoreRequest):Promise<string>;
+
+export function StartTestRestore(arg1:models.RestoreRequest):Promise<string>;
+
 export function TestConnection(arg1:models.ProfileSaveRequest):Promise<models.ConnectionTestResult>;
 
 export function TestNotification(arg1:models.NotificationSaveRequest,arg2:string):Promise<Array<models.NotificationChannelResult>>;
+
+export function TestRestoreTarget(arg1:models.RestoreRequest):Promise<models.RestoreTargetCheckResult>;
 
 export function ToggleProfileEnabled(arg1:string,arg2:boolean):Promise<models.Profile>;

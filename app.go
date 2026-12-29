@@ -17,11 +17,13 @@ import (
 	"github.com/ManveruPL/Database-Backups/internal/crypto"
 	"github.com/ManveruPL/Database-Backups/internal/models"
 	"github.com/ManveruPL/Database-Backups/internal/notify"
+	"github.com/ManveruPL/Database-Backups/internal/restore"
 	"github.com/ManveruPL/Database-Backups/internal/retention"
 	"github.com/ManveruPL/Database-Backups/internal/scheduler"
 	"github.com/ManveruPL/Database-Backups/internal/storage"
 	"github.com/ManveruPL/Database-Backups/internal/tray"
 	"github.com/ManveruPL/Database-Backups/internal/version"
+	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -31,6 +33,7 @@ type App struct {
 	ctx            context.Context
 	store          *storage.Store
 	engine         *backup.Engine
+	restoreEngine  *restore.Engine
 	scheduler      *scheduler.Scheduler
 	trayCtrl       *tray.Controller
 	quitting       atomic.Bool
@@ -46,7 +49,7 @@ func NewApp(startMinimized bool) *App {
 }
 
 func (a *App) ensureReady() error {
-	if a.store == nil || a.scheduler == nil || a.engine == nil {
+	if a.store == nil || a.scheduler == nil || a.engine == nil || a.restoreEngine == nil {
 		return errors.New("application is still initializing or failed to open storage")
 	}
 	return nil
@@ -73,6 +76,7 @@ func (a *App) startup(ctx context.Context) {
 
 	a.store = store
 	a.engine = backup.NewEngine(store)
+	a.restoreEngine = restore.NewEngine(store, a.engine)
 
 	cb := scheduler.Callbacks{
 		OnProgress: func(ev models.ProgressEvent) {
@@ -390,6 +394,129 @@ func (a *App) GetHistory(profileID string, limit int) ([]models.BackupRun, error
 		return a.store.ListRecentRuns(ctx, limit)
 	}
 	return a.store.ListRunsByProfile(ctx, profileID, limit)
+}
+
+// InspectBackup runs Level 1 offline deep verification on a backup run or local file path.
+func (a *App) InspectBackup(runID string, filePath string) (*models.BackupInspectResult, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
+	return a.restoreEngine.VerifyFile(a.opCtx(), runID, filePath, models.RunTriggerManual)
+}
+
+// TestRestoreTarget runs categorized pre-flight checks against a restore target.
+func (a *App) TestRestoreTarget(req models.RestoreRequest) (*models.RestoreTargetCheckResult, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
+	return a.restoreEngine.TestRestoreTarget(a.opCtx(), req)
+}
+
+// StartTestRestore launches a Level 2 live sandbox test-restore asynchronously and returns its restoreID.
+func (a *App) StartTestRestore(req models.RestoreRequest) (string, error) {
+	if err := a.ensureReady(); err != nil {
+		return "", err
+	}
+	restoreID := uuid.NewString()
+	go func() {
+		runRes, err := a.restoreEngine.RunTestRestoreWithID(
+			a.opCtx(),
+			restoreID,
+			req,
+			models.RunTriggerManual,
+			func(ev models.RestoreProgressEvent) {
+				if a.ctx != nil {
+					wailsRuntime.EventsEmit(a.ctx, "restore:progress", ev)
+				}
+			},
+		)
+		if a.ctx == nil {
+			return
+		}
+		if runRes == nil {
+			errMsg := ""
+			if err != nil {
+				errMsg = err.Error()
+			}
+			now := time.Now().UTC().Format(time.RFC3339)
+			runRes = &models.RestoreRun{
+				ID:             restoreID,
+				Operation:      models.RestoreOpTestRestore,
+				SourceRunID:    req.SourceRunID,
+				SourceFilePath: req.SourceFilePath,
+				Status:         models.RunStatusFailed,
+				Trigger:        models.RunTriggerManual,
+				ErrorMessage:   errMsg,
+				StartedAt:      now,
+				FinishedAt:     now,
+			}
+		}
+		wailsRuntime.EventsEmit(a.ctx, "restore:completed", *runRes)
+	}()
+	return restoreID, nil
+}
+
+// StartRestore launches a full database restore asynchronously and returns its restoreID.
+func (a *App) StartRestore(req models.RestoreRequest) (string, error) {
+	if err := a.ensureReady(); err != nil {
+		return "", err
+	}
+	restoreID := uuid.NewString()
+	go func() {
+		runRes, err := a.restoreEngine.RunRestoreWithID(
+			a.opCtx(),
+			restoreID,
+			req,
+			models.RunTriggerManual,
+			func(ev models.RestoreProgressEvent) {
+				if a.ctx != nil {
+					wailsRuntime.EventsEmit(a.ctx, "restore:progress", ev)
+				}
+			},
+		)
+		if a.ctx == nil {
+			return
+		}
+		if runRes == nil {
+			errMsg := ""
+			if err != nil {
+				errMsg = err.Error()
+			}
+			now := time.Now().UTC().Format(time.RFC3339)
+			runRes = &models.RestoreRun{
+				ID:             restoreID,
+				Operation:      models.RestoreOpRestore,
+				SourceRunID:    req.SourceRunID,
+				SourceFilePath: req.SourceFilePath,
+				Status:         models.RunStatusFailed,
+				Trigger:        models.RunTriggerManual,
+				ErrorMessage:   errMsg,
+				StartedAt:      now,
+				FinishedAt:     now,
+			}
+		}
+		wailsRuntime.EventsEmit(a.ctx, "restore:completed", *runRes)
+	}()
+	return restoreID, nil
+}
+
+// CancelRestore cancels an active restore or sandbox test-restore operation by ID.
+func (a *App) CancelRestore(restoreID string) bool {
+	if a.restoreEngine == nil {
+		return false
+	}
+	return a.restoreEngine.Cancel(restoreID)
+}
+
+// GetRestoreHistory returns recent verify, test-restore, and restore audit records.
+func (a *App) GetRestoreHistory(limit int) ([]models.RestoreRun, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	return a.store.ListRestoreRuns(a.opCtx(), limit)
 }
 
 // GetSettings loads global application settings.

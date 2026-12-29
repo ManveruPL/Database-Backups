@@ -1,7 +1,17 @@
-import { Database, History, LayoutDashboard, PlayCircle, Plus, Settings } from 'lucide-react'
+import {
+  Database,
+  FileCheck2,
+  History,
+  LayoutDashboard,
+  PlayCircle,
+  Plus,
+  Settings,
+} from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { BackupVerifyModal, type BackupSourceRef } from './components/BackupVerifyModal'
 import { ProfileForm } from './components/ProfileForm'
 import { ProfileTable } from './components/ProfileTable'
+import { RestoreWizardModal } from './components/RestoreWizardModal'
 import { RunHistoryModal } from './components/RunHistoryModal'
 import { SettingsView } from './components/SettingsView'
 import { formatBytes } from './lib/format'
@@ -22,6 +32,11 @@ export default function App() {
   const [progressByProfile, setProgressByProfile] = useState<Record<string, ProgressEvent>>({})
   const [editingProfile, setEditingProfile] = useState<models.Profile | null | undefined>(undefined)
   const [historyProfile, setHistoryProfile] = useState<models.Profile | null>(null)
+  const [verifySource, setVerifySource] = useState<BackupSourceRef | null>(null)
+  const [restoreState, setRestoreState] = useState<{
+    source: BackupSourceRef
+    inspectResult: models.BackupInspectResult | null
+  } | null>(null)
   const [appVersion, setAppVersion] = useState('')
   const [toast, setToast] = useState<Toast | null>(null)
 
@@ -104,6 +119,19 @@ export default function App() {
     }
     return map
   }, [items])
+
+  const profiles = useMemo(() => items.map((item) => item.profile), [items])
+
+  const handlePickVerifyFile = async () => {
+    try {
+      const filePath = await api.pickFile('Select Backup File (.sql.gz or .sql)')
+      if (filePath) {
+        setVerifySource({ filePath })
+      }
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : String(err))
+    }
+  }
 
   const handleRun = async (profileId: string) => {
     try {
@@ -232,6 +260,14 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              onClick={handlePickVerifyFile}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
+            >
+              <FileCheck2 className="h-4 w-4 text-emerald-400" />
+              Verify / Restore File
+            </button>
+            <button
+              type="button"
               onClick={handleRunAllDue}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-800"
             >
@@ -286,7 +322,14 @@ export default function App() {
           )
         ) : null}
 
-        {tab === 'history' ? <RunHistoryModal profileNames={profileNames} embedded /> : null}
+        {tab === 'history' ? (
+          <RunHistoryModal
+            profileNames={profileNames}
+            embedded
+            onVerify={(src) => setVerifySource(src)}
+            onRestore={(src) => setRestoreState({ source: src, inspectResult: null })}
+          />
+        ) : null}
 
         {tab === 'settings' ? (
           <SettingsView
@@ -315,6 +358,40 @@ export default function App() {
           profile={historyProfile}
           profileNames={profileNames}
           onClose={() => setHistoryProfile(null)}
+          onVerify={(src) => {
+            setHistoryProfile(null)
+            setVerifySource(src)
+          }}
+          onRestore={(src) => {
+            setHistoryProfile(null)
+            setRestoreState({ source: src, inspectResult: null })
+          }}
+        />
+      ) : null}
+
+      {verifySource ? (
+        <BackupVerifyModal
+          source={verifySource}
+          profiles={profiles}
+          onClose={() => setVerifySource(null)}
+          onOpenRestore={(src, inspectResult) => {
+            setVerifySource(null)
+            setRestoreState({ source: src, inspectResult })
+          }}
+        />
+      ) : null}
+
+      {restoreState ? (
+        <RestoreWizardModal
+          source={restoreState.source}
+          initialInspect={restoreState.inspectResult}
+          profiles={profiles}
+          onClose={() => setRestoreState(null)}
+          onCompleted={(run) => {
+            if (run.status === 'success') {
+              notify('success', `Restore completed (${run.tablesCount} table(s)).`)
+            }
+          }}
         />
       ) : null}
     </div>

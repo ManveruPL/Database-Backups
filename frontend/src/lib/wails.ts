@@ -1,14 +1,17 @@
 import {
   CancelBackup,
+  CancelRestore,
   CheckDiskStatus,
   DeleteProfile,
   ExportProfilesDialog,
   GetDashboard,
   GetHistory,
   GetNotificationSettings,
+  GetRestoreHistory,
   GetSettings,
   GetVersion,
   ImportProfilesDialog,
+  InspectBackup,
   OpenFolder,
   PickFile,
   PickFolder,
@@ -20,8 +23,11 @@ import {
   SaveNotificationSettings,
   SaveProfile,
   SaveSettings,
+  StartRestore,
+  StartTestRestore,
   TestConnection,
   TestNotification,
+  TestRestoreTarget,
   ToggleProfileEnabled,
 } from '../wailsjs/go/main/App'
 import { models } from '../wailsjs/go/models'
@@ -43,6 +49,16 @@ export type BackupCompletedEvent = {
   error?: string
 }
 
+export type RestoreProgressEvent = {
+  restoreId: string
+  operation: string
+  stage: string
+  bytesProcessed: number
+  totalBytes: number
+  bytesPerSecond: number
+  message: string
+}
+
 export const api = {
   getDashboard: () => GetDashboard(),
   saveProfile: (req: models.ProfileSaveRequest) => SaveProfile(req),
@@ -56,6 +72,12 @@ export const api = {
   previewPrune: (profileId: string) => PreviewPrune(profileId),
   runPrune: (profileId: string) => RunPrune(profileId),
   getHistory: (profileId: string, limit = 100) => GetHistory(profileId, limit),
+  inspectBackup: (runId: string, filePath: string) => InspectBackup(runId, filePath),
+  testRestoreTarget: (req: models.RestoreRequest) => TestRestoreTarget(req),
+  startTestRestore: (req: models.RestoreRequest) => StartTestRestore(req),
+  startRestore: (req: models.RestoreRequest) => StartRestore(req),
+  cancelRestore: (restoreId: string) => CancelRestore(restoreId),
+  getRestoreHistory: (limit = 100) => GetRestoreHistory(limit),
   getSettings: () => GetSettings(),
   getNotificationSettings: () => GetNotificationSettings(),
   saveNotificationSettings: (req: models.NotificationSaveRequest) => SaveNotificationSettings(req),
@@ -85,6 +107,14 @@ export const api = {
   onCleanupCompleted: (cb: (summary: models.PruneSummary) => void) => {
     EventsOn('retention:cleaned', cb)
     return () => EventsOff('retention:cleaned')
+  },
+  onRestoreProgress: (cb: (ev: RestoreProgressEvent) => void) => {
+    EventsOn('restore:progress', cb)
+    return () => EventsOff('restore:progress')
+  },
+  onRestoreCompleted: (cb: (run: models.RestoreRun) => void) => {
+    EventsOn('restore:completed', cb)
+    return () => EventsOff('restore:completed')
   },
 }
 

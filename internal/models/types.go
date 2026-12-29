@@ -379,6 +379,7 @@ type RestoreOptions struct {
 	DropExistingTables  bool   `json:"dropExistingTables"`
 	TakeSafetyBackup    bool   `json:"takeSafetyBackup"`
 	KeepTestDB          bool   `json:"keepTestDb"`
+	Force               bool   `json:"force,omitempty"`
 	DockerImage         string `json:"dockerImage,omitempty"`
 	ConfirmDBName       string `json:"confirmDbName,omitempty"`
 }

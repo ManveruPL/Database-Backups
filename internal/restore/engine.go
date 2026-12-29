@@ -414,8 +414,13 @@ func (e *Engine) RunRestoreWithID(
 	if inspectErr != nil {
 		return finish(models.RunStatusFailed, 0, 0, nil, inspectErr)
 	}
+	var baseWarnings []string
 	if !inspectRes.Valid {
-		return finish(models.RunStatusFailed, inspectRes.CompressedBytes, 0, inspectRes.Warnings, errors.New(inspectRes.Error))
+		if !req.Options.Force {
+			return finish(models.RunStatusFailed, inspectRes.CompressedBytes, 0, inspectRes.Warnings, errors.New(inspectRes.Error))
+		}
+		baseWarnings = append(baseWarnings, fmt.Sprintf("Proceeded despite verification error: %s", inspectRes.Error))
+		emit("warning", inspectRes.CompressedBytes, inspectRes.CompressedBytes, 0, baseWarnings[0])
 	}
 
 	// Step 1: Safety snapshot MUST run BEFORE acquiring the restore profile lock,
@@ -492,7 +497,7 @@ func (e *Engine) RunRestoreWithID(
 	}
 
 	// Step 5: Best-effort post-restore table count verification.
-	var warnings []string
+	warnings := baseWarnings
 	tablesCount := 0
 	cntCtx, cntCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cntCancel()

@@ -126,3 +126,16 @@ export function prunedReasonLabel(reason?: string): string {
       return 'Pruned'
   }
 }
+
+export function restoreOperationLabel(op?: string): string {
+  switch (op) {
+    case 'verify_file':
+      return 'Verify (L1)'
+    case 'test_restore':
+      return 'Test Restore (L2)'
+    case 'restore':
+      return 'Restore'
+    default:
+      return op ?? '—'
+  }
+}

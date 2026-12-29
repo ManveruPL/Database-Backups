@@ -26,6 +26,54 @@ export namespace models {
 	        this.cleanupCron = source["cleanupCron"];
 	    }
 	}
+	export class BackupInspectResult {
+	    filePath: string;
+	    isGzip: boolean;
+	    compressedBytes: number;
+	    uncompressedBytes: number;
+	    trailerFound: boolean;
+	    sourceHeader: string;
+	    sourceDbName: string;
+	    tableCount: number;
+	    tables: string[];
+	    insertCount: number;
+	    viewCount: number;
+	    triggerCount: number;
+	    routineCount: number;
+	    hasDefiner: boolean;
+	    hasMariadbSandbox: boolean;
+	    hasGtidPurged: boolean;
+	    warnings: string[];
+	    valid: boolean;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupInspectResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.filePath = source["filePath"];
+	        this.isGzip = source["isGzip"];
+	        this.compressedBytes = source["compressedBytes"];
+	        this.uncompressedBytes = source["uncompressedBytes"];
+	        this.trailerFound = source["trailerFound"];
+	        this.sourceHeader = source["sourceHeader"];
+	        this.sourceDbName = source["sourceDbName"];
+	        this.tableCount = source["tableCount"];
+	        this.tables = source["tables"];
+	        this.insertCount = source["insertCount"];
+	        this.viewCount = source["viewCount"];
+	        this.triggerCount = source["triggerCount"];
+	        this.routineCount = source["routineCount"];
+	        this.hasDefiner = source["hasDefiner"];
+	        this.hasMariadbSandbox = source["hasMariadbSandbox"];
+	        this.hasGtidPurged = source["hasGtidPurged"];
+	        this.warnings = source["warnings"];
+	        this.valid = source["valid"];
+	        this.error = source["error"];
+	    }
+	}
 	export class BackupRun {
 	    id: string;
 	    profileId: string;
@@ -576,6 +624,220 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class RestoreOptions {
+	    transferMode?: string;
+	    stripDefiner: boolean;
+	    stripMariadbSandbox: boolean;
+	    stripGtid: boolean;
+	    createDbIfMissing: boolean;
+	    dropExistingTables: boolean;
+	    takeSafetyBackup: boolean;
+	    keepTestDb: boolean;
+	    force?: boolean;
+	    dockerImage?: string;
+	    confirmDbName?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.transferMode = source["transferMode"];
+	        this.stripDefiner = source["stripDefiner"];
+	        this.stripMariadbSandbox = source["stripMariadbSandbox"];
+	        this.stripGtid = source["stripGtid"];
+	        this.createDbIfMissing = source["createDbIfMissing"];
+	        this.dropExistingTables = source["dropExistingTables"];
+	        this.takeSafetyBackup = source["takeSafetyBackup"];
+	        this.keepTestDb = source["keepTestDb"];
+	        this.force = source["force"];
+	        this.dockerImage = source["dockerImage"];
+	        this.confirmDbName = source["confirmDbName"];
+	    }
+	}
+	export class RestoreTargetSecrets {
+	    dbPassword?: string;
+	    sshPassword?: string;
+	    sshKeyPassphrase?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreTargetSecrets(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dbPassword = source["dbPassword"];
+	        this.sshPassword = source["sshPassword"];
+	        this.sshKeyPassphrase = source["sshKeyPassphrase"];
+	    }
+	}
+	export class RestoreTarget {
+	    mode: string;
+	    profileId?: string;
+	    transferMode?: string;
+	    dbHost?: string;
+	    dbPort?: number;
+	    dbName?: string;
+	    dbUser?: string;
+	    sshHost?: string;
+	    sshPort?: number;
+	    sshUser?: string;
+	    sshAuthType?: string;
+	    sshKeyPath?: string;
+	    sshHostKeyFingerprint?: string;
+	    sshRemoteTmp?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreTarget(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.mode = source["mode"];
+	        this.profileId = source["profileId"];
+	        this.transferMode = source["transferMode"];
+	        this.dbHost = source["dbHost"];
+	        this.dbPort = source["dbPort"];
+	        this.dbName = source["dbName"];
+	        this.dbUser = source["dbUser"];
+	        this.sshHost = source["sshHost"];
+	        this.sshPort = source["sshPort"];
+	        this.sshUser = source["sshUser"];
+	        this.sshAuthType = source["sshAuthType"];
+	        this.sshKeyPath = source["sshKeyPath"];
+	        this.sshHostKeyFingerprint = source["sshHostKeyFingerprint"];
+	        this.sshRemoteTmp = source["sshRemoteTmp"];
+	    }
+	}
+	export class RestoreRequest {
+	    sourceRunId?: string;
+	    sourceFilePath?: string;
+	    target: RestoreTarget;
+	    targetSecrets: RestoreTargetSecrets;
+	    options: RestoreOptions;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceRunId = source["sourceRunId"];
+	        this.sourceFilePath = source["sourceFilePath"];
+	        this.target = this.convertValues(source["target"], RestoreTarget);
+	        this.targetSecrets = this.convertValues(source["targetSecrets"], RestoreTargetSecrets);
+	        this.options = this.convertValues(source["options"], RestoreOptions);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class RestoreRun {
+	    id: string;
+	    operation: string;
+	    sourceRunId: string;
+	    sourceProfileId: string;
+	    sourceFilePath: string;
+	    targetProfileId: string;
+	    targetLabel: string;
+	    targetTransferMode: string;
+	    status: string;
+	    trigger: string;
+	    safetyBackupRunId: string;
+	    bytesProcessed: number;
+	    tablesCount: number;
+	    warnings: string[];
+	    errorMessage: string;
+	    startedAt: string;
+	    finishedAt: string;
+	    durationMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreRun(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.operation = source["operation"];
+	        this.sourceRunId = source["sourceRunId"];
+	        this.sourceProfileId = source["sourceProfileId"];
+	        this.sourceFilePath = source["sourceFilePath"];
+	        this.targetProfileId = source["targetProfileId"];
+	        this.targetLabel = source["targetLabel"];
+	        this.targetTransferMode = source["targetTransferMode"];
+	        this.status = source["status"];
+	        this.trigger = source["trigger"];
+	        this.safetyBackupRunId = source["safetyBackupRunId"];
+	        this.bytesProcessed = source["bytesProcessed"];
+	        this.tablesCount = source["tablesCount"];
+	        this.warnings = source["warnings"];
+	        this.errorMessage = source["errorMessage"];
+	        this.startedAt = source["startedAt"];
+	        this.finishedAt = source["finishedAt"];
+	        this.durationMs = source["durationMs"];
+	    }
+	}
+	
+	export class RestoreTargetCheckResult {
+	    success: boolean;
+	    targetExists: boolean;
+	    existingTables: number;
+	    serverVersion: string;
+	    isMariadb: boolean;
+	    hostKeyFp?: string;
+	    steps: TestStepResult[];
+	
+	    static createFrom(source: any = {}) {
+	        return new RestoreTargetCheckResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.success = source["success"];
+	        this.targetExists = source["targetExists"];
+	        this.existingTables = source["existingTables"];
+	        this.serverVersion = source["serverVersion"];
+	        this.isMariadb = source["isMariadb"];
+	        this.hostKeyFp = source["hostKeyFp"];
+	        this.steps = this.convertValues(source["steps"], TestStepResult);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	
 	
 

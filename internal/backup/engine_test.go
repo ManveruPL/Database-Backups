@@ -466,6 +466,9 @@ func TestEngineLockDiskStopAndAutoPrune(t *testing.T) {
 	if gotR1.PrunedAt == "" {
 		t.Fatal("expected pruned_at to be recorded for r1")
 	}
+	if gotR1.PrunedReason != models.PrunedReasonCount {
+		t.Fatalf("expected pruned_reason=%q for r1, got %q", models.PrunedReasonCount, gotR1.PrunedReason)
+	}
 }
 
 func TestEngineFailureNotificationWebhook(t *testing.T) {

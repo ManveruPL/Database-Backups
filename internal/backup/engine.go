@@ -272,12 +272,17 @@ func (e *Engine) RunBackup(
 		notifyFailure("warning", end.Sub(startTime), errors.New(anomaly.Message), emit)
 	}
 
-	if p.RetentionCount > 0 {
+	if p.AutoCleanup {
 		pruneCtx, pruneCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer pruneCancel()
-		if pruneRes, pruneErr := retention.PruneProfile(pruneCtx, e.store, p.ID, p.RetentionCount); pruneErr == nil && len(pruneRes.PrunedRunIDs) > 0 {
+		pruneRes, pruneErr := retention.PruneProfile(pruneCtx, e.store, *p, retention.PruneOptions{
+			DryRun:               false,
+			RequireLatestSuccess: true,
+			Now:                  time.Now(),
+		})
+		if pruneErr == nil && pruneRes.DeletedCount > 0 {
 			emit("pruning", verifyRes.CompressedBytes, verifyRes.CompressedBytes, 0,
-				fmt.Sprintf("Pruned %d old backup(s)", len(pruneRes.PrunedRunIDs)))
+				fmt.Sprintf("Pruned %d old backup(s), reclaimed %d bytes", pruneRes.DeletedCount, pruneRes.ReclaimedBytes))
 		}
 	}
 	return savedRun, nil

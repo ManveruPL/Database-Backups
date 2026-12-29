@@ -24,17 +24,32 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install Linux tray dependencies
+      - name: Install Linux desktop dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libayatana-appindicator3-dev pkg-config
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev pkg-config
 
-      - name: Run go vet
+      - name: Prepare frontend/dist placeholder for go:embed
+        shell: bash
+        run: |
+          mkdir -p frontend/dist
+          touch frontend/dist/.keep
+
+      - name: Run go vet (Linux)
+        if: runner.os == 'Linux'
+        run: go vet -tags webkit2_41 ./...
+
+      - name: Run go vet (macOS/Windows)
+        if: runner.os != 'Linux'
         run: go vet ./...
 
-      - name: Run tests (Unix with race detector)
-        if: runner.os != 'Windows'
+      - name: Run tests (Linux with race detector)
+        if: runner.os == 'Linux'
+        run: go test -tags webkit2_41 -race -count=1 ./...
+
+      - name: Run tests (macOS with race detector)
+        if: runner.os == 'macOS'
         run: go test -race -count=1 ./...
 
       - name: Run tests (Windows)

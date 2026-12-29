@@ -31,6 +31,8 @@ export function PickFile(arg1:string):Promise<string>;
 
 export function PickFolder(arg1:string):Promise<string>;
 
+export function PreviewPrune(arg1:string):Promise<models.PruneSummary>;
+
 export function Quit():Promise<void>;
 
 export function ResetHostKeyFingerprint(arg1:string):Promise<void>;
@@ -38,6 +40,8 @@ export function ResetHostKeyFingerprint(arg1:string):Promise<void>;
 export function RunAllDue():Promise<number>;
 
 export function RunBackup(arg1:string):Promise<void>;
+
+export function RunPrune(arg1:string):Promise<models.PruneSummary>;
 
 export function SaveNotificationSettings(arg1:models.NotificationSaveRequest):Promise<models.NotificationSettings>;
 

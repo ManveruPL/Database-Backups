@@ -3,7 +3,14 @@ import { useEffect, useState } from 'react'
 import { parseIntSafe } from '../lib/format'
 import { api, models } from '../lib/wails'
 import { BundleBackupCard } from './BundleBackupCard'
+import { CleanupCard } from './CleanupCard'
 import { NotificationsCard } from './NotificationsCard'
+
+const CLEANUP_CRON_PRESETS = [
+  { label: 'Daily 04:30', value: '30 4 * * *' },
+  { label: 'Daily 02:00', value: '0 2 * * *' },
+  { label: 'Weekly (Sun 04:30)', value: '30 4 * * 0' },
+]
 
 type SettingsViewProps = {
   onNotify: (kind: 'success' | 'error', msg: string) => void
@@ -19,6 +26,8 @@ export function SettingsView({ onNotify, onProfilesChanged }: SettingsViewProps)
       mysqldumpPath: '',
       startMinimized: false,
       startOnLogin: false,
+      autoCleanupSweepEnabled: true,
+      cleanupCron: '30 4 * * *',
     }),
   )
   const [loading, setLoading] = useState(true)
@@ -192,6 +201,69 @@ export function SettingsView({ onNotify, onProfilesChanged }: SettingsViewProps)
           </label>
         </div>
 
+        <fieldset className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/40 p-4">
+          <legend className="px-2 text-xs font-semibold uppercase tracking-wider text-cyan-400">
+            Automatic Cleanup Sweep
+          </legend>
+          <label className="flex items-center gap-2.5 text-sm text-slate-300">
+            <input
+              type="checkbox"
+              checked={settings.autoCleanupSweepEnabled}
+              onChange={(e) => update('autoCleanupSweepEnabled', e.target.checked)}
+            />
+            <span>Run periodic background cleanup across all profiles</span>
+          </label>
+          {settings.autoCleanupSweepEnabled ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="settings-cleanup-preset"
+                  className="mb-1 block text-xs font-medium text-slate-300"
+                >
+                  Schedule Preset
+                </label>
+                <select
+                  id="settings-cleanup-preset"
+                  value={
+                    CLEANUP_CRON_PRESETS.some((p) => p.value === settings.cleanupCron)
+                      ? settings.cleanupCron
+                      : '__custom__'
+                  }
+                  onChange={(e) => {
+                    if (e.target.value !== '__custom__') update('cleanupCron', e.target.value)
+                  }}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-cyan-500"
+                >
+                  {CLEANUP_CRON_PRESETS.map((preset) => (
+                    <option key={preset.value} value={preset.value}>
+                      {preset.label}
+                    </option>
+                  ))}
+                  {!CLEANUP_CRON_PRESETS.some((p) => p.value === settings.cleanupCron) ? (
+                    <option value="__custom__">Custom</option>
+                  ) : null}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="settings-cleanup-cron"
+                  className="mb-1 block text-xs font-medium text-slate-300"
+                >
+                  Cleanup Cron (5 fields)
+                </label>
+                <input
+                  id="settings-cleanup-cron"
+                  type="text"
+                  value={settings.cleanupCron}
+                  onChange={(e) => update('cleanupCron', e.target.value)}
+                  placeholder="30 4 * * *"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-100 outline-none focus:border-cyan-500"
+                />
+              </div>
+            </div>
+          ) : null}
+        </fieldset>
+
         <div className="flex justify-end border-t border-slate-800 pt-4">
           <button
             type="submit"
@@ -203,6 +275,8 @@ export function SettingsView({ onNotify, onProfilesChanged }: SettingsViewProps)
           </button>
         </div>
       </form>
+
+      <CleanupCard onNotify={onNotify} />
 
       <NotificationsCard onNotify={onNotify} />
 

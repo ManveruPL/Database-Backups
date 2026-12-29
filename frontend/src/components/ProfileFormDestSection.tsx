@@ -65,7 +65,7 @@ export function ProfileFormDestSection({
           ) : null}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-3">
           <div>
             <label htmlFor="pf-gzip" className="mb-1 block text-xs font-medium text-slate-300">
               Gzip Level ({profile.gzipLevel})
@@ -86,24 +86,6 @@ export function ProfileFormDestSection({
               <span>3</span>
               <span>9 (Small)</span>
             </div>
-          </div>
-          <div>
-            <label htmlFor="pf-retention" className="mb-1 block text-xs font-medium text-slate-300">
-              Retention (0 = All)
-            </label>
-            <input
-              id="pf-retention"
-              type="number"
-              min={0}
-              value={profile.retentionCount}
-              onChange={(e) =>
-                onUpdate(
-                  'retentionCount',
-                  parseIntSafe(e.target.value, profile.retentionCount, 0, 10_000),
-                )
-              }
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-amber-500"
-            />
           </div>
           <div>
             <label htmlFor="pf-size-warn" className="mb-1 block text-xs font-medium text-slate-300">

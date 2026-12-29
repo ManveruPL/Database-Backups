@@ -1,9 +1,10 @@
-import { AlertTriangle, CheckCircle2, ShieldCheck, Trash2, X, XCircle } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck, Trash2, X, XCircle } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import {
   formatBytes,
   formatDuration,
   formatTimestamp,
+  prunedReasonLabel,
   statusLabel,
   transferModeLabel,
 } from '../lib/format'
@@ -26,26 +27,62 @@ export function RunHistoryModal({
   const [filter, setFilter] = useState<'all' | 'success' | 'failed' | 'cancelled'>('all')
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [preview, setPreview] = useState<models.PruneSummary | null>(null)
+  const [cleanupBusy, setCleanupBusy] = useState(false)
+  const [cleanupMsg, setCleanupMsg] = useState('')
 
-  useEffect(() => {
-    let active = true
-    api
-      .getHistory(profile?.id ?? '', 100)
-      .then((data) => {
-        if (active) setRuns(data ?? [])
-      })
-      .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : String(err))
-      })
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
+  const loadRuns = useCallback(async () => {
+    try {
+      const data = await api.getHistory(profile?.id ?? '', 100)
+      setRuns(data ?? [])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
     }
   }, [profile?.id])
 
+  useEffect(() => {
+    void loadRuns()
+  }, [loadRuns])
+
+  const handlePreviewCleanup = async () => {
+    setCleanupBusy(true)
+    setCleanupMsg('')
+    setError('')
+    try {
+      const res = await api.previewPrune(profile?.id ?? '')
+      setPreview(res)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCleanupBusy(false)
+    }
+  }
+
+  const handleCleanNow = async () => {
+    setCleanupBusy(true)
+    setCleanupMsg('')
+    setError('')
+    try {
+      const res = await api.runPrune(profile?.id ?? '')
+      setPreview(null)
+      setCleanupMsg(
+        `Cleaned ${res.totalDeleted} backup(s), ${res.totalMissing} missing on disk, reclaimed ${formatBytes(res.totalReclaimedBytes)}.`,
+      )
+      await loadRuns()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setCleanupBusy(false)
+    }
+  }
+
   const filtered = filter === 'all' ? runs : runs.filter((r) => r.status === filter)
+  const candidateCount = preview
+    ? preview.profiles.reduce((sum, p) => sum + (p.candidates?.length ?? 0), 0)
+    : 0
+  const skippedProfiles = preview ? preview.profiles.filter((p) => p.skipped) : []
 
   const content = (
     <div
@@ -64,7 +101,20 @@ export function RunHistoryModal({
             Showing latest {filtered.length} of {runs.length} recorded run(s).
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={cleanupBusy}
+            onClick={handlePreviewCleanup}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-200 transition hover:bg-cyan-500/20 disabled:opacity-50"
+          >
+            {cleanupBusy ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Trash2 className="h-3.5 w-3.5" />
+            )}
+            Preview Cleanup
+          </button>
           <div className="flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-xs">
             {(['all', 'success', 'failed', 'cancelled'] as const).map((status) => (
               <button
@@ -93,6 +143,50 @@ export function RunHistoryModal({
           ) : null}
         </div>
       </div>
+
+      {preview ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/30 bg-cyan-950/30 px-6 py-3 text-xs text-cyan-100">
+          <div className="space-y-0.5">
+            <p className="font-medium">
+              {candidateCount > 0
+                ? `${candidateCount} expired backup(s) (${preview.totalMissing} missing on disk) · ${formatBytes(preview.totalReclaimedBytes)} to reclaim.`
+                : 'No backups qualify for cleanup under current retention rules.'}
+            </p>
+            {skippedProfiles.length > 0 ? (
+              <p className="text-amber-300">
+                Skipped:{' '}
+                {skippedProfiles.map((p) => `${p.profileName} (${p.skipReason})`).join(', ')}
+              </p>
+            ) : null}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPreview(null)}
+              className="rounded-md border border-slate-600 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
+            >
+              Dismiss
+            </button>
+            {candidateCount > 0 ? (
+              <button
+                type="button"
+                disabled={cleanupBusy}
+                onClick={handleCleanNow}
+                className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-50"
+              >
+                {cleanupBusy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                Clean Now
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {cleanupMsg ? (
+        <div className="border-b border-emerald-500/30 bg-emerald-950/30 px-6 py-2.5 text-xs text-emerald-200">
+          {cleanupMsg}
+        </div>
+      ) : null}
 
       <div className="max-h-[68vh] overflow-auto">
         {loading ? (
@@ -170,10 +264,10 @@ export function RunHistoryModal({
                       {r.prunedAt ? (
                         <span
                           className="inline-flex items-center gap-1 rounded bg-slate-700/70 px-1.5 py-0.5 text-[11px] text-slate-300"
-                          title={`Pruned at ${formatTimestamp(r.prunedAt)}`}
+                          title={`${prunedReasonLabel(r.prunedReason)} at ${formatTimestamp(r.prunedAt)}`}
                         >
                           <Trash2 className="h-3 w-3" />
-                          Pruned
+                          {prunedReasonLabel(r.prunedReason)}
                         </span>
                       ) : null}
                     </div>

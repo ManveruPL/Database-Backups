@@ -7,6 +7,8 @@ export namespace models {
 	    mysqldumpPath: string;
 	    startMinimized: boolean;
 	    startOnLogin: boolean;
+	    autoCleanupSweepEnabled: boolean;
+	    cleanupCron: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new AppSettings(source);
@@ -20,6 +22,8 @@ export namespace models {
 	        this.mysqldumpPath = source["mysqldumpPath"];
 	        this.startMinimized = source["startMinimized"];
 	        this.startOnLogin = source["startOnLogin"];
+	        this.autoCleanupSweepEnabled = source["autoCleanupSweepEnabled"];
+	        this.cleanupCron = source["cleanupCron"];
 	    }
 	}
 	export class BackupRun {
@@ -37,6 +41,7 @@ export namespace models {
 	    finishedAt: string;
 	    durationMs: number;
 	    prunedAt: string;
+	    prunedReason: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new BackupRun(source);
@@ -58,6 +63,7 @@ export namespace models {
 	        this.finishedAt = source["finishedAt"];
 	        this.durationMs = source["durationMs"];
 	        this.prunedAt = source["prunedAt"];
+	        this.prunedReason = source["prunedReason"];
 	    }
 	}
 	export class TestStepResult {
@@ -258,6 +264,22 @@ export namespace models {
 	}
 	
 	
+	export class RetentionGFS {
+	    daily: number;
+	    weekly: number;
+	    monthly: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new RetentionGFS(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.daily = source["daily"];
+	        this.weekly = source["weekly"];
+	        this.monthly = source["monthly"];
+	    }
+	}
 	export class Profile {
 	    id: string;
 	    name: string;
@@ -285,7 +307,12 @@ export namespace models {
 	    dumpEvents: boolean;
 	    cronExpr: string;
 	    runMissedOnStartup: boolean;
+	    autoCleanup: boolean;
+	    retentionMode: string;
+	    retentionDays: number;
 	    retentionCount: number;
+	    retentionMinKeep: number;
+	    retentionGfs?: RetentionGFS;
 	    sizeChangeWarnPercent: number;
 	    timeoutSeconds: number;
 	    createdAt: string;
@@ -323,12 +350,35 @@ export namespace models {
 	        this.dumpEvents = source["dumpEvents"];
 	        this.cronExpr = source["cronExpr"];
 	        this.runMissedOnStartup = source["runMissedOnStartup"];
+	        this.autoCleanup = source["autoCleanup"];
+	        this.retentionMode = source["retentionMode"];
+	        this.retentionDays = source["retentionDays"];
 	        this.retentionCount = source["retentionCount"];
+	        this.retentionMinKeep = source["retentionMinKeep"];
+	        this.retentionGfs = this.convertValues(source["retentionGfs"], RetentionGFS);
 	        this.sizeChangeWarnPercent = source["sizeChangeWarnPercent"];
 	        this.timeoutSeconds = source["timeoutSeconds"];
 	        this.createdAt = source["createdAt"];
 	        this.updatedAt = source["updatedAt"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ProfileDashboardItem {
 	    profile: Profile;
@@ -414,6 +464,119 @@ export namespace models {
 		    return a;
 		}
 	}
+	export class PruneCandidate {
+	    runId: string;
+	    profileId: string;
+	    profileName: string;
+	    filePath: string;
+	    bytesWritten: number;
+	    startedAt: string;
+	    reason: string;
+	    missingOnDisk: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new PruneCandidate(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.runId = source["runId"];
+	        this.profileId = source["profileId"];
+	        this.profileName = source["profileName"];
+	        this.filePath = source["filePath"];
+	        this.bytesWritten = source["bytesWritten"];
+	        this.startedAt = source["startedAt"];
+	        this.reason = source["reason"];
+	        this.missingOnDisk = source["missingOnDisk"];
+	    }
+	}
+	export class PruneProfileSummary {
+	    profileId: string;
+	    profileName: string;
+	    skipped: boolean;
+	    skipReason?: string;
+	    candidates: PruneCandidate[];
+	    deletedCount: number;
+	    missingCount: number;
+	    reclaimedBytes: number;
+	    errors?: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new PruneProfileSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.profileName = source["profileName"];
+	        this.skipped = source["skipped"];
+	        this.skipReason = source["skipReason"];
+	        this.candidates = this.convertValues(source["candidates"], PruneCandidate);
+	        this.deletedCount = source["deletedCount"];
+	        this.missingCount = source["missingCount"];
+	        this.reclaimedBytes = source["reclaimedBytes"];
+	        this.errors = source["errors"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class PruneSummary {
+	    dryRun: boolean;
+	    profiles: PruneProfileSummary[];
+	    totalDeleted: number;
+	    totalMissing: number;
+	    totalReclaimedBytes: number;
+	    completedAt: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PruneSummary(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dryRun = source["dryRun"];
+	        this.profiles = this.convertValues(source["profiles"], PruneProfileSummary);
+	        this.totalDeleted = source["totalDeleted"];
+	        this.totalMissing = source["totalMissing"];
+	        this.totalReclaimedBytes = source["totalReclaimedBytes"];
+	        this.completedAt = source["completedAt"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	
 
 }

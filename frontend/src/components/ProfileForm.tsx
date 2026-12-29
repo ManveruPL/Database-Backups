@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { parseIntSafe } from '../lib/format'
 import { api, models } from '../lib/wails'
 import { ProfileFormDestSection } from './ProfileFormDestSection'
+import { ProfileFormRetentionSection } from './ProfileFormRetentionSection'
 import { ProfileFormSSHSection } from './ProfileFormSSHSection'
 
 type ProfileFormProps = {
@@ -39,7 +40,11 @@ function buildDefaultProfile(): models.Profile {
     dumpEvents: false,
     cronExpr: '0 3 * * *',
     runMissedOnStartup: true,
-    retentionCount: 14,
+    autoCleanup: true,
+    retentionMode: 'days',
+    retentionDays: 30,
+    retentionCount: 0,
+    retentionMinKeep: 1,
     sizeChangeWarnPercent: 20,
     timeoutSeconds: 1800,
     createdAt: '',
@@ -336,6 +341,8 @@ export function ProfileForm({ initial, onSaved, onCancel }: ProfileFormProps) {
             onUpdate={update}
             onPickDest={handlePickDest}
           />
+
+          <ProfileFormRetentionSection profile={profile} onUpdate={update} />
 
           {testResult ? (
             <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950 p-4">

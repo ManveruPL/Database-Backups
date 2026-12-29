@@ -12,9 +12,11 @@ import {
   OpenFolder,
   PickFile,
   PickFolder,
+  PreviewPrune,
   ResetHostKeyFingerprint,
   RunAllDue,
   RunBackup,
+  RunPrune,
   SaveNotificationSettings,
   SaveProfile,
   SaveSettings,
@@ -51,6 +53,8 @@ export const api = {
   runBackup: (profileId: string) => RunBackup(profileId),
   runAllDue: () => RunAllDue(),
   cancelBackup: (profileId: string) => CancelBackup(profileId),
+  previewPrune: (profileId: string) => PreviewPrune(profileId),
+  runPrune: (profileId: string) => RunPrune(profileId),
   getHistory: (profileId: string, limit = 100) => GetHistory(profileId, limit),
   getSettings: () => GetSettings(),
   getNotificationSettings: () => GetNotificationSettings(),
@@ -77,6 +81,10 @@ export const api = {
   onScheduleUpdated: (cb: () => void) => {
     EventsOn('schedule:updated', cb)
     return () => EventsOff('schedule:updated')
+  },
+  onCleanupCompleted: (cb: (summary: models.PruneSummary) => void) => {
+    EventsOn('retention:cleaned', cb)
+    return () => EventsOff('retention:cleaned')
   },
 }
 

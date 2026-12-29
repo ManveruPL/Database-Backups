@@ -99,9 +99,14 @@ func (a *App) startup(ctx context.Context) {
 			}
 			a.refreshTrayTooltip()
 		},
+		OnCleanupCompleted: func(summary *models.PruneSummary, _ error) {
+			if a.ctx != nil && summary != nil {
+				wailsRuntime.EventsEmit(a.ctx, "retention:cleaned", summary)
+			}
+		},
 	}
 
-	a.scheduler = scheduler.New(store, a.engine, cb)
+	a.scheduler = scheduler.New(store, a.engine, cb, scheduler.WithProfileLocker(a.tryLockProfile))
 	a.trayCtrl = tray.New(tray.Callbacks{
 		OnShow: a.showWindow,
 		OnRunAllDue: func() {
@@ -407,6 +412,9 @@ func (a *App) SaveSettings(cfg models.AppSettings) error {
 	if err := a.ensureReady(); err != nil {
 		return err
 	}
+	if err := scheduler.ValidateCronExpr(cfg.CleanupCron); err != nil {
+		return fmt.Errorf("invalid cleanup cron expression: %w", err)
+	}
 	ctx := a.opCtx()
 	if err := a.store.SaveAppSettings(ctx, cfg); err != nil {
 		return err
@@ -415,6 +423,71 @@ func (a *App) SaveSettings(cfg models.AppSettings) error {
 		return err
 	}
 	return a.scheduler.Reload(ctx)
+}
+
+func (a *App) tryLockProfile(profileID string) (func(), bool) {
+	if a.store == nil {
+		return nil, false
+	}
+	lock, err := backup.TryAcquireProfileLock(a.store.LockDir(), profileID)
+	if err != nil {
+		return nil, false
+	}
+	return func() { _ = lock.Release() }, true
+}
+
+func (a *App) runPruneOp(profileID string, dryRun bool) (*models.PruneSummary, error) {
+	if err := a.ensureReady(); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(a.opCtx(), 2*time.Minute)
+	defer cancel()
+
+	opts := retention.PruneOptions{
+		DryRun:               dryRun,
+		RequireLatestSuccess: false,
+		Now:                  time.Now(),
+		TryLock:              a.tryLockProfile,
+	}
+
+	if strings.TrimSpace(profileID) == "" {
+		return retention.PruneAllProfiles(ctx, a.store, opts)
+	}
+	p, err := a.store.GetProfile(ctx, strings.TrimSpace(profileID))
+	if err != nil {
+		return nil, err
+	}
+	ps, err := retention.PruneProfile(ctx, a.store, *p, opts)
+	if err != nil {
+		ps.Errors = append(ps.Errors, err.Error())
+	}
+	return &models.PruneSummary{
+		DryRun:              dryRun,
+		Profiles:            []models.PruneProfileSummary{ps},
+		TotalDeleted:        ps.DeletedCount,
+		TotalMissing:        ps.MissingCount,
+		TotalReclaimedBytes: ps.ReclaimedBytes,
+		CompletedAt:         opts.Now.UTC().Format(time.RFC3339),
+	}, nil
+}
+
+// PreviewPrune evaluates retention rules without deleting files or updating SQLite.
+// When profileID is empty, all profiles are previewed.
+func (a *App) PreviewPrune(profileID string) (*models.PruneSummary, error) {
+	return a.runPruneOp(profileID, true)
+}
+
+// RunPrune executes retention cleanup for one profile (or all profiles when profileID is empty)
+// and emits a retention:cleaned event.
+func (a *App) RunPrune(profileID string) (*models.PruneSummary, error) {
+	summary, err := a.runPruneOp(profileID, false)
+	if err != nil {
+		return nil, err
+	}
+	if a.ctx != nil && summary != nil {
+		wailsRuntime.EventsEmit(a.ctx, "retention:cleaned", summary)
+	}
+	return summary, nil
 }
 
 // CheckDiskStatus checks mount-root presence and free disk space for path.

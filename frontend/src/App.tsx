@@ -4,6 +4,7 @@ import { ProfileForm } from './components/ProfileForm'
 import { ProfileTable } from './components/ProfileTable'
 import { RunHistoryModal } from './components/RunHistoryModal'
 import { SettingsView } from './components/SettingsView'
+import { formatBytes } from './lib/format'
 import { api, models, type ProgressEvent } from './lib/wails'
 
 type Tab = 'dashboard' | 'history' | 'settings'
@@ -79,10 +80,20 @@ export default function App() {
     const offSchedule = api.onScheduleUpdated(() => {
       void loadDashboard()
     })
+    const offCleanup = api.onCleanupCompleted((summary) => {
+      if (summary.totalDeleted > 0 || summary.totalMissing > 0) {
+        notify(
+          'success',
+          `Cleanup removed ${summary.totalDeleted} old backup(s) (${formatBytes(summary.totalReclaimedBytes)} reclaimed).`,
+        )
+      }
+      void loadDashboard()
+    })
     return () => {
       offProgress()
       offCompleted()
       offSchedule()
+      offCleanup()
     }
   }, [loadDashboard, notify])
 

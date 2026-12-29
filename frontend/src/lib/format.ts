@@ -80,3 +80,49 @@ export function parseIntSafe(raw: string, fallback: number, min = 0, max = 1_000
   if (parsed > max) return max
   return parsed
 }
+
+export function formatRetentionSummary(profile: {
+  autoCleanup: boolean
+  retentionMode: string
+  retentionDays: number
+  retentionCount: number
+  retentionGfs?: { daily: number; weekly: number; monthly: number }
+}): string {
+  if (!profile.autoCleanup) return 'Keep all'
+  switch (profile.retentionMode) {
+    case 'days':
+      return profile.retentionDays > 0 ? `${profile.retentionDays}d` : 'Keep all'
+    case 'count':
+      return profile.retentionCount > 0 ? `Last ${profile.retentionCount}` : 'Keep all'
+    case 'both': {
+      const parts: string[] = []
+      if (profile.retentionDays > 0) parts.push(`${profile.retentionDays}d`)
+      if (profile.retentionCount > 0) parts.push(`${profile.retentionCount}`)
+      return parts.length > 0 ? parts.join(' / ') : 'Keep all'
+    }
+    case 'gfs': {
+      const g = profile.retentionGfs
+      if (!g || (g.daily <= 0 && g.weekly <= 0 && g.monthly <= 0)) return 'Keep all'
+      return `GFS ${g.daily}/${g.weekly}/${g.monthly}`
+    }
+    default:
+      return 'Keep all'
+  }
+}
+
+export function prunedReasonLabel(reason?: string): string {
+  switch (reason) {
+    case 'retention_age':
+      return 'Pruned (age)'
+    case 'retention_count':
+      return 'Pruned (count)'
+    case 'retention_gfs':
+      return 'Pruned (GFS)'
+    case 'manual':
+      return 'Pruned (manual)'
+    case 'missing_on_disk':
+      return 'Missing on disk'
+    default:
+      return 'Pruned'
+  }
+}

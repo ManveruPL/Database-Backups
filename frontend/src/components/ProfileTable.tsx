@@ -15,6 +15,7 @@ import { useState } from 'react'
 import {
   formatBytes,
   formatRelativeTime,
+  formatRetentionSummary,
   formatTimestamp,
   statusLabel,
   transferModeLabel,
@@ -162,6 +163,7 @@ export function ProfileTable({
               <th className="px-4 py-3">Profile &amp; Database</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Mode</th>
+              <th className="px-4 py-3">Retention</th>
               <th className="px-4 py-3">Last Run</th>
               <th className="px-4 py-3">Size</th>
               <th className="px-4 py-3">Next Run</th>
@@ -188,6 +190,17 @@ export function ProfileTable({
                   <td className="px-4 py-3.5">
                     <span className="rounded-md bg-slate-800 px-2 py-1 text-xs font-medium text-slate-300">
                       {transferModeLabel(p.transferMode)}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3.5">
+                    <span
+                      className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${
+                        p.autoCleanup
+                          ? 'bg-cyan-500/15 text-cyan-300 ring-1 ring-cyan-500/25'
+                          : 'bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      {formatRetentionSummary(p)}
                     </span>
                   </td>
                   <td className="px-4 py-3.5">

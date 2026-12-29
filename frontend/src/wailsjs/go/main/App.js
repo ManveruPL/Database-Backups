@@ -58,6 +58,10 @@ export function PickFolder(arg1) {
   return window['go']['main']['App']['PickFolder'](arg1);
 }
 
+export function PreviewPrune(arg1) {
+  return window['go']['main']['App']['PreviewPrune'](arg1);
+}
+
 export function Quit() {
   return window['go']['main']['App']['Quit']();
 }
@@ -72,6 +76,10 @@ export function RunAllDue() {
 
 export function RunBackup(arg1) {
   return window['go']['main']['App']['RunBackup'](arg1);
+}
+
+export function RunPrune(arg1) {
+  return window['go']['main']['App']['RunPrune'](arg1);
 }
 
 export function SaveNotificationSettings(arg1) {

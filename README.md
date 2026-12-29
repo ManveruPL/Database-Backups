@@ -15,10 +15,15 @@ Cross-platform desktop application and CLI for fast, verified MySQL/MariaDB back
   - Passwords encrypted at rest with **AES-256-GCM** using a master key stored in the OS Keychain (Windows Credential Manager, macOS Keychain, Linux Secret Service), a shared service key file (`vault.key`) when installed as a system service, or Argon2id passphrase fallback (`DATABASE_BACKUPS_VAULT_PASSPHRASE` / `NETIVO_VAULT_PASSPHRASE`).
   - Passwords are never passed in `argv` / process command lines (delivered via SSH `stdin` or `MYSQL_PWD` env var).
   - SSH host key verification via `~/.ssh/known_hosts` + **TOFU** fingerprint pinning (never `InsecureIgnoreHostKey`).
-- **Autonomous scheduling & storage safety**:
+- **Autonomous scheduling, retention & storage safety**:
   - Built-in `robfig/cron/v3` scheduler with bounded worker pool, sleep/wake jump detection, and startup missed-run catch-up.
-  - Cross-process per-profile lockfiles preventing overlapping GUI and CLI backups.
-  - Unmounted-drive guard, free-space threshold warnings / optional hard-stop, and keep-last-`N` retention pruning strictly by stored `backup_runs.file_path`.
+  - Per-profile retention policies (`days`, `count`, `both`, and tiered `gfs` daily/weekly/monthly) with a `retention_min_keep` safety floor, periodic background cleanup sweep, dry-run preview, and `pruned_reason` audit tracking.
+  - Cross-process per-profile lockfiles preventing overlapping GUI, CLI, and daemon runs.
+  - Unmounted-drive guard, path-containment check, and free-space threshold warnings / optional hard-stop.
+- **Backup verification & cross-server restore**:
+  - **Level 1 offline deep verification**: streaming gzip CRC32/ISIZE, completion trailer, SQL structure counts, and `DEFINER`/MariaDB sandbox/`GTID_PURGED` detection without buffering multi-MB `INSERT` lines.
+  - **Level 2 live sandbox test-restore**: temporary `netivo_test_<id>` DB on a saved profile or an ephemeral local Docker MySQL/MariaDB container with automatic teardown.
+  - **Restore wizard & CLI**: restore any backup run or local `.sql.gz`/`.sql` file to the original profile, another saved profile, or an ad-hoc custom server (in-memory credentials only) with streaming compatibility filters, safety snapshot before overwrite, and typed DB-name confirmation.
 - **Desktop UI + system tray + companion CLI**: both entrypoints share the exact same `internal/` Go engine and SQLite database.
 
 ## Installation
@@ -74,6 +79,19 @@ dbbackup-cli test "Production WP"
 dbbackup-cli run "Production WP"
 dbbackup-cli run --all
 dbbackup-cli history "Production WP" --limit 20
+
+# Preview or execute retention cleanup
+dbbackup-cli prune --dry-run
+dbbackup-cli prune --profile "Production WP"
+
+# Verify a backup offline (Level 1) or in an ephemeral Docker sandbox (Level 2)
+dbbackup-cli verify /path/to/backup.sql.gz
+dbbackup-cli verify /path/to/backup.sql.gz --docker-image mysql:8.0
+
+# Restore a backup to another profile (with compatibility filters & safety backup)
+dbbackup-cli restore /path/to/backup.sql.gz \
+  --to-profile "Staging" --strip-definer --drop-tables --safety-backup
+dbbackup-cli restore-history --limit 20
 
 # Test notification channels
 dbbackup-cli notify test --channel all
@@ -131,6 +149,17 @@ git tag -a 0.1 -m "Database Backups 0.1"
 git push origin 0.1
 ```
 
+## Documentation
+
+- [docs/README.md](docs/README.md) — Documentation hub
+- [Architecture](docs/architecture.md) — Monorepo layout, SQLite schema (v1–v4), locking, and Wails IPC
+- [Security](docs/security.md) — Vault encryption, password isolation, TOFU SSH pinning, and safeguards
+- [Retention & Cleanup](docs/retention.md) — `days`, `count`, `both`, and `gfs` policies and background sweep
+- [Verification & Restore](docs/restore-and-verification.md) — Two-level verification, sandbox restore, and cross-server filters
+- [CLI Reference](docs/cli-reference.md) — Full `dbbackup-cli` command and environment variable reference
+- [Development Guide](docs/development.md) — Local builds, Docker integration tests, and release checklist
+- [Archived Plans](docs/archive/README.md) — Historical implementation plans for v0.1–v0.3
+
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+GNU General Public License v3.0 — see [LICENSE](LICENSE).
